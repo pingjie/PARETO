@@ -22,3 +22,8 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Local manuscript drafts (never push to public GitHub)
+manuscript/
+docs/*APPLICATION_NOTE*
+docs/*MANUSCRIPT*

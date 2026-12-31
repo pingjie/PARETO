@@ -106,7 +106,7 @@ rustc --target wasm32-unknown-unknown -C opt-level=3 -C lto=fat -C codegen-units
 
 ## Architecture & Methodology Reference
 
-See [`docs/ARCHITECTURE_AND_ROADMAP.md`](./docs/ARCHITECTURE_AND_ROADMAP.md) for the mathematical specification of the 11 methodology domains, 55 core statistical engines, numerical solver architecture, and benchmark coverage matrix, and [`docs/BIOINFORMATICS_APPLICATION_NOTE_DRAFT.md`](./docs/BIOINFORMATICS_APPLICATION_NOTE_DRAFT.md) for the draft *Bioinformatics* Application Note manuscript outline.
+See [`docs/ARCHITECTURE_AND_ROADMAP.md`](./docs/ARCHITECTURE_AND_ROADMAP.md) for the mathematical specification of the 11 methodology domains, 55 core statistical engines, numerical solver architecture, and benchmark coverage matrix.
 
 ## Disclaimer & Intended Use
 
