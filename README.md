@@ -6,7 +6,7 @@
 
 - **Live Web Workstation (GitHub Pages)**: https://pingjie.github.io/PARETO/
 
-## Core Highlights (`v0.1.1`)
+## Core Highlights (`v0.2.0`)
 
 - **11-Domain Trials & Multi-Omics Methodology Taxonomy (55 Statistical Engines / 296 Design Presets)**:
   - Organized into 11 non-overlapping study-design domains with hypothesis-type filtering (*Inequality, Non-Inferiority, Equivalence / TOST, Superiority by a Margin, Precision & Estimation*) and zero unimplemented placeholders:
@@ -40,15 +40,61 @@
   - `npm test` runs **30 benchmark cases covering 24 of the 55 statistical engines—including 100% (`7/7`) of the Multi-Omics & Statistical Genetics engines**, explicitly stratified by verification tier alongside automated grid-execution, taxonomy-integrity, and KaTeX/code-generation checks across all **55 statistical engines** and **296 design presets**:
     - **Verified against live-executed R package outputs (9 cases)**: Bioconductor `RNASeqPower` 1.54.0 (`3` cases: `n = 6.861294 -> 7/arm`, `n = 20.05164 -> 21/arm`, `power = 0.7864965`), CRAN `pwr` (`3` cases: one-way ANOVA, contingency $\chi^2$, and Fisher-$z$ Pearson $r$), CRAN `PowerTOST` (`2` cases: $2 \times 2$ and $2 \times 2 \times 4$ replicate crossover BE TOST), and `scPower::power.de` (`MKmisc` 2.0) DE kernel (`1` case: matched parameters agree within $\Delta\text{power} < 0.01$—`n = 13`: `0.769` vs `0.760`; `n = 14`: `0.813` vs `0.809`, both yielding `14`/arm).
     - **Verified against published numerical values and analytical formulas (21 cases)**: Purcell et al. (2003) two-locus LD trend formula / published `GeneticsDesign::GPC` reference value (`0.396312`), Lee, Wu & Lin (2012) `SKAT` / Liu-Tang-Zhang (2009) non-central $\chi^2$ formula, Feng et al. (2011) `GWAPower`, Brion et al. (2013) `mRnd` Table 1, Burgess (2014) Eq. (4), Kelly et al. (2015) PERMANOVA non-central $F$, Jung (2005) Table 1, Diletti et al. (1991) Table 1, Cohen (1988), Zar (2010), Chow, Shao, Wang & Lokhnygina (2018), Farrington & Manning (1990), A'Hern (2001) Table I, Schoenfeld (1983), Walter et al. (1998) Table II, Sozu et al. (2015) Table 2.1, Fritz & MacKinnon (2007) Table 3, Quan et al. (2010) Table II, Wilks (1941) / Hahn & Meeker (1991) Table A.14, and Hanley & Lippman-Hand (1983).
+- **Model Context Protocol (MCP) Server, Standalone CLI & Agent Skill (`pareto-study-design`)**:
+  - Ships a zero-dependency Node.js `stdio` MCP server ([`mcp/pareto-mcp.mjs`](./mcp/pareto-mcp.mjs), supporting both newline-delimited and `Content-Length` JSON-RPC 2.0 framing and loading the `32 KB` Rust/WASM Monte Carlo accelerator) paired with a biostatistical guardrail Agent Skill ([`skills/pareto-study-design/SKILL.md`](./skills/pareto-study-design/SKILL.md), auto-discovered via [`.agents/skills.json`](./.agents/skills.json)) so AI research and coding agents invoke deterministic special-function solvers rather than approximating power/sample-size math in prose.
 
 ## Quick Start & Reproducing Verification Tests
 
 ```bash
 npm ci            # Install exact locked dependencies (Node.js >= 20)
-npm test          # Run Vitest benchmark (30 cases / 24 engines, 7/7 omics) & full 55-engine / 296-preset suite
+npm test          # Run Vitest suite (30 benchmarks + 55-engine sweep + MCP/CLI/Skill integration tests)
 npm run dev       # Start local workstation dev server
-npm run build     # Type-check and build static offline-ready web bundle in dist/
+npm run build     # Type-check, build static web bundle (dist/), and bundle mcp/pareto-mcp.mjs
 npm run lint      # Run Oxlint static analysis
+```
+
+## MCP Server, CLI & Agent Skill Integration
+
+PARETO exposes **4 orthogonal read-only MCP tools** (`pareto_search_procedures`, `pareto_evaluate_design`, `pareto_export_verification`, `pareto_design_toolbox`), **3 MCP resources** (`pareto://catalog/domains`, `pareto://validation/benchmarks`, `pareto://license/notice`), and **1 study-design MCP prompt** (`pareto-study-design-review`).
+
+### 1. Connect as an MCP Server (Antigravity / Claude Desktop / Claude Code / Cursor)
+
+- **Workspace auto-discovery**: [`.mcp.json`](./.mcp.json) is included at the repository root.
+- **Global `mcp_config.json` / `claude_desktop_config.json`** (see [`mcp/mcp_config.example.json`](./mcp/mcp_config.example.json)):
+
+```json
+{
+  "mcpServers": {
+    "pareto": {
+      "command": "node",
+      "args": ["/ABSOLUTE/PATH/TO/PARETO/mcp/pareto-mcp.mjs", "mcp"]
+    }
+  }
+}
+```
+
+### 2. Use the `pareto-study-design` Agent Skill
+
+- **In this workspace**: [`.agents/skills.json`](./.agents/skills.json) automatically registers [`skills/pareto-study-design/SKILL.md`](./skills/pareto-study-design/SKILL.md) (with progressive-disclosure catalog & guardrails in [`ENGINE_CATALOG_AND_GUARDRAILS.md`](./skills/pareto-study-design/references/ENGINE_CATALOG_AND_GUARDRAILS.md)).
+- **Global agent installation**: Copy or symlink `skills/pareto-study-design` into `~/.gemini/config/skills/` or `~/.claude/skills/`.
+
+### 3. Run Directly from the Command Line (Zero `node_modules` Needed at Runtime)
+
+```bash
+# Inspect engine parameter bounds & benchmark evidence tier
+node mcp/pareto-mcp.mjs search --procedure scrnaseq-pseudobulk-design
+
+# Evaluate a multi-parameter sensitivity grid + 10,000x Rust/WASM Monte Carlo check
+node mcp/pareto-mcp.mjs evaluate \
+  --procedure rnaseq-nb-de \
+  --params '{"testScale":"nb_bh_fdr","readDepth":"20, 50","cvBio1":"0.35, 0.45","foldChange":2}' \
+  --mc
+
+# Export draft statistical methods paragraph, citations, and runnable R/Bioconductor + Python scripts
+node mcp/pareto-mcp.mjs verify --procedure crossover-2x2-be --params '{"cvWithin":0.22,"gmr":0.95}'
+
+# Run all 30 stratified benchmarks from CLI
+node mcp/pareto-mcp.mjs benchmarks
 ```
 
 ### Recompiling the Rust WebAssembly Accelerator
@@ -76,7 +122,7 @@ PARETO is provided **"AS IS", without warranty of any kind**, express or implied
 
 If you use PARETO in your research, please cite (see [`CITATION.cff`](CITATION.cff)):
 
-> Ping J. *PARETO: Power And Resource Evaluation for Trials and Omics* (Version 0.1.1). https://github.com/pingjie/PARETO
+> Ping J. *PARETO: Power And Resource Evaluation for Trials and Omics* (Version 0.2.0). https://github.com/pingjie/PARETO
 
 ## License
 

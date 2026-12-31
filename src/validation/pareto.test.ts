@@ -427,7 +427,7 @@ describe('PARETO Universal Solver, 11 Independent Domains, 55 Engines & 296 Dedu
       expect(stmt).toContain(`PARETO v${APP_VERSION}`);
       statements.add(stmt);
     }
-    expect(APP_VERSION).toBe('0.1.1');
+    expect(APP_VERSION).toBe('0.2.0');
     expect(getUiText('en').subtitleTemplate(11, 55, 296)).toContain(
       'AI-assisted power and sample-size evaluation for trials and omics research'
     );

@@ -1,7 +1,7 @@
 {
   "name": "pareto",
   "private": false,
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "PARETO — Power And Resource Evaluation for Trials and Omics: AI-assisted power and sample-size evaluation for trials and omics research (free for noncommercial use)",
   "license": "PolyForm-Noncommercial-1.0.0",
   "author": "Jie Ping <pingjie811@gmail.com>",
@@ -11,10 +11,16 @@
     "url": "https://github.com/pingjie/PARETO.git"
   },
   "type": "module",
+  "bin": {
+    "pareto-mcp": "./mcp/pareto-mcp.mjs"
+  },
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build:mcp": "vite build --config vite.mcp.config.ts && chmod +x mcp/pareto-mcp.mjs",
+    "build": "tsc -b && vite build && npm run build:mcp",
     "lint": "oxlint",
+    "mcp": "node ./mcp/pareto-mcp.mjs mcp",
+    "cli": "node ./mcp/pareto-mcp.mjs",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest"

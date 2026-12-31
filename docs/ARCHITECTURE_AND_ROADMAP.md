@@ -7,25 +7,26 @@
 
 ## 1. 正交方法学解耦：11 大独立方法域 + 假设类型正交筛选
 
-为使生物信息学（转录组、单细胞、GWAS、测序罕见变异、孟德尔随机化、微生物组）与转化临床生物统计学设计在统一求解框架内无缝协同，PARETO `v0.1.1` 采用独立的 **二维正交分类体系**：
+为使生物信息学（转录组、单细胞、GWAS、测序罕见变异、孟德尔随机化、微生物组）与转化临床生物统计学设计在统一求解框架内无缝协同，PARETO `v0.2.0` 采用独立的 **二维正交分类体系**：
 
 1. **主轴（11 大互不重叠的方法学域 `METHOD_DOMAINS`）**：按研究结局分布族与实验相关性结构，将 **55 个核心统计计算引擎（Engines）** 与 **296 个无重复设计预设（Presets）** 严格划分为 11 个互斥域（每个引擎与每个预设恰好归属唯一方法域，零跨类重复挂载、零孤儿条目）。
 2. **副轴（假设检验类型筛选器 `HYPOTHESIS_FILTERS`）**：将差异性检验（`inequality`）、非劣效检验（`non_inferiority`）、双单侧等效检验（`equivalence` / TOST）、优效界值检验（`superiority`）与区间精度/参数估计（`estimation`）作为正交筛选维度。
 
 ```mermaid
 flowchart LR
-  A["1. 多组学与统计遗传学\n(Bulk RNA-Seq / scPower / GWAS / SKAT / MR / PERMANOVA)"] --> E["PARETO v0.1.1 确定性计算内核\n(11 方法域 · 55 引擎 · 296 无重复预设)"]
+  A["1. 多组学与统计遗传学\n(Bulk RNA-Seq / scPower / GWAS / SKAT / MR / PERMANOVA)"] --> E["PARETO v0.2.0 确定性计算内核\n(11 方法域 · 55 引擎 · 296 无重复预设)"]
   B["2. 临床与转化统计分布族\n(连续 / 比例 / 生存 / 交叉 BE / 复合终点)"] --> E
   C["3. 正交假设筛选与网格扫描\n(差异 / 非劣效 / 等效 TOST / 优效界值 / 区间精度)"] --> E
-  D["4. 浏览器本地核验生态\n(32 KB Rust/WASM 模拟 + 30 项分级基准 + R/Bioconductor/Python 脚本)"] --> E
+  D["4. 本地核验与 AI Agent 工具层\n(32 KB Rust/WASM + MCP Server/Skill + 30 项分级基准 + R/Python 脚本)"] --> E
 ```
 
-底层求解架构由 5 个可组合模块构成：
+底层求解架构由 6 个可组合模块构成：
 1. **通用求根与笛卡尔网格求解器（`universalSolver.ts`）**：支持样本量 `N`（离散单调二分 + 精确二项锯齿局部向下扫描 + 脱落率上取整膨胀）、统计把握度 `Power` 与最小可检出效应 `MDES`（Brent 求根），并支持 `"0.80, 0.90"`、`"10 to 50 by 10"`、`"5e-8, 2.5e-6, 0.05"` 多参数网格扫描。
 2. **高精度 IEEE-754 特殊函数库（`distributions.ts`）**：Lanczos Gamma、连分数不完全 Beta/Gamma、精确负二项尾概率、Lenth AS 243 非中心 $t$、Owen-Phillips 精确双单侧 $t$（TOST）积分、非中心 $F$ 与非中心 $\chi^2$、Liu-Tang-Zhang 四阶累积量二次型分布、32 节点 Gauss-Legendre 数值求积。
-3. **Rust / WebAssembly 蒙特卡洛加速器（`wasm-kernel/`）**：零依赖编译为 `32 KB` `wasm32-unknown-unknown`（`public/pareto_kernel.wasm`），提供 **Gamma-Poisson 负二项计数 Bulk RNA-Seq 差异表达**、**不等方差 Welch $t$** 与**偏度-峰度联合正态性检验**的 10,000 次蒙特卡洛模拟。
+3. **Rust / WebAssembly 蒙特卡洛加速器（`wasm-kernel/`）**：零依赖编译为 `32 KB` `wasm32-unknown-unknown`（`public/pareto_kernel.wasm`），在浏览器与 Node.js（MCP/CLI）两端同步启用 **Gamma-Poisson 负二项计数 Bulk RNA-Seq 差异表达**、**不等方差 Welch $t$** 与**偏度-峰度联合正态性检验**的蒙特卡洛模拟。
 4. **交互式使用教程、统计方法草案与可复现验证脚本生成器**：内置 `TutorialHelpModal`（含 6 项多组学/遗传/临床一键示例数据集与 11 域总览），并为全部 55 个引擎输出带程序实际版本号与免责声明的研究方案统计方法草案（默认英文，支持 9 语种按需翻译）以及可独立运行的 **R / Bioconductor** 与 **Python (`scipy`)** 验证脚本。
 5. **可选 AI 研究设计辅助层（`biostatCopilot.ts` / `onDeviceLlm.ts`）**：提供零配置离线规则解析（支持临床与多组学/统计遗传学场景识别）与启发式参数检查，并可选接入桌面浏览器端侧模型或用户自备密钥（BYOK，Gemini 模式默认预填具备 Google AI Studio 免费层的 `gemini-3.8-flash`）外部接口。AI 仅填充表单候选参数供用户审阅，绝不静默改动确定性统计算子的数学计算。
+6. **原生 MCP Server、独立 CLI 与生物统计护栏 Agent Skill（`src/mcp/paretoMcpCore.ts`、`mcp/pareto-mcp.mjs`、`skills/pareto-study-design/SKILL.md`）**：零外部依赖编译为单文件可执行脚本，通过标准 JSON-RPC 2.0 `stdio` 协议（同时兼容换行分隔与 `Content-Length` 帧）向 Antigravity、Claude Desktop、Claude Code、Cursor 等科研 Agent 暴露 4 个确定性工具（`pareto_search_procedures`、`pareto_evaluate_design`、`pareto_export_verification`、`pareto_design_toolbox`）与严格参数防幻觉校验，消除大模型手算特殊函数的数值错误。
 
 ---
 

@@ -44,7 +44,21 @@ export interface WasmKernelExports {
 let wasmExports: WasmKernelExports | null = null;
 let loadAttempted = false;
 
-/** Asynchronously initialize the compiled Rust WebAssembly statistical accelerator */
+/** Initialize the compiled Rust WebAssembly statistical accelerator directly from raw bytes (Node.js MCP / CLI) */
+export async function initWasmKernelFromBytes(bytes: BufferSource): Promise<boolean> {
+  if (wasmExports) return true;
+  if (typeof WebAssembly === 'undefined') return false;
+  try {
+    const { instance } = await WebAssembly.instantiate(bytes, {});
+    wasmExports = instance.exports as unknown as WasmKernelExports;
+    loadAttempted = true;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Asynchronously initialize the compiled Rust WebAssembly statistical accelerator in browser */
 export async function initWasmKernel(): Promise<boolean> {
   if (wasmExports) return true;
   if (loadAttempted || typeof window === 'undefined' || typeof WebAssembly === 'undefined') {
@@ -52,13 +66,13 @@ export async function initWasmKernel(): Promise<boolean> {
   }
   loadAttempted = true;
   try {
-    const wasmUrl = `${import.meta.env.BASE_URL}pareto_kernel.wasm`;
+    const baseUrl =
+      (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? './';
+    const wasmUrl = `${baseUrl}pareto_kernel.wasm`;
     const resp = await fetch(wasmUrl);
     if (!resp.ok) return false;
     const bytes = await resp.arrayBuffer();
-    const { instance } = await WebAssembly.instantiate(bytes, {});
-    wasmExports = instance.exports as unknown as WasmKernelExports;
-    return true;
+    return initWasmKernelFromBytes(bytes);
   } catch {
     return false;
   }
