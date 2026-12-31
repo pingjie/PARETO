@@ -1237,7 +1237,7 @@ export function App() {
         onApplyRecommendation={selectProcedure}
       />
 
-      {/* Native Modal 2: Published Literature & Bioconductor Benchmark Suite */}
+      {/* Native Modal 2: Stratified Literature & Reference Software Benchmark Suite */}
       <dialog
         ref={valDialogRef}
         aria-labelledby="val-dialog-title"

@@ -22,20 +22,23 @@ export interface BenchmarkRunResult extends LiteratureBenchmarkCase {
 }
 
 /**
- * Published Literature & Bioconductor/CRAN Benchmarks verifying PARETO against peer-reviewed papers and reference packages
- * (Hart & Therneau 2013 RNASeqPower; Schmid et al. 2021 scPower; Purcell et al. 2003 / Bioconductor GeneticsDesign::GPC;
- *  Lee, Wu & Lin 2012 SKAT; Brion, Shakhbazov & Visscher 2013 mRnd; Burgess 2014; Kelly et al. 2015 micropower;
- *  Jung 2005; Chow, Shao & Wang 2018; Diletti et al. 1991; Farrington & Manning 1990; A'Hern 2001; Schoenfeld 1983;
- *  Cohen 1988; Walter et al. 1998; Sozu et al. 2015; Fritz & MacKinnon 2007; Quan et al. 2010; Wilks 1941)
+ * Stratified Literature & Reference Software Benchmark Suite (30 cases covering 24/55 engines, 7/7 omics & genetics):
+ * - Tier 1 (9 cases verified against live-executed R package outputs): Bioconductor RNASeqPower 1.54.0 (3 cases),
+ *   CRAN pwr (3 cases), CRAN PowerTOST (2 cases), and scPower DE kernel via MKmisc 2.0 (1 case, Δpower < 0.01).
+ * - Tier 2 (21 cases verified against published peer-reviewed tables, package documentation values, and analytical formulas):
+ *   Purcell et al. 2003 / published GeneticsDesign::GPC value, Lee et al. 2012 SKAT / Liu 2009, Feng et al. 2011 GWAPower,
+ *   Brion et al. 2013 mRnd, Burgess 2014, Kelly et al. 2015, Jung 2005, Diletti et al. 1991, Cohen 1988, Zar 2010,
+ *   Chow et al. 2018, Farrington & Manning 1990, A'Hern 2001, Schoenfeld 1983, Walter et al. 1998, Sozu et al. 2015,
+ *   Fritz & MacKinnon 2007, Quan et al. 2010, Wilks 1941 / Hahn & Meeker 1991, and Hanley & Lippman-Hand 1983.
  */
 export const LITERATURE_BENCHMARKS: LiteratureBenchmarkCase[] = [
-  // --- Multi-Omics & Statistical Genetics Benchmarks (11 cases covering 7/7 omics & genetics engines) ---
+  // --- Multi-Omics & Statistical Genetics Benchmarks (10 cases + Jung 2005 = 11 omics cases covering 7/7 omics & genetics engines) ---
   {
     id: 'bench-rnaseqpower-hart-2013-fc2',
     procedureId: 'rnaseq-nb-de',
-    titleEn: 'Bulk RNA-Seq NB Count DE — Bioconductor RNASeqPower Vignette (Depth = 20, CV = 0.40, FC = 2.0, α = 0.05, Power = 80%)',
-    titleZh: 'Bulk RNA-Seq 负二项计数样本量 (Bioconductor RNASeqPower: depth=20, cv=0.4, FC=2.0 -> n = 6.861 -> 7/组)',
-    citation: 'Hart, Therneau et al. (2013), J Comput Biol 20(12):970-978 & Bioconductor RNASeqPower Vignette p. 2: rnapower(20, cv=0.4, effect=2, alpha=0.05, power=0.8) = 6.861294 -> 7/arm',
+    titleEn: 'Bulk RNA-Seq NB Count DE — Bioconductor RNASeqPower 1.54.0 (Depth = 20, CV = 0.40, FC = 2.0, α = 0.05, Power = 80%)',
+    titleZh: 'Bulk RNA-Seq 负二项计数样本量 (Bioconductor RNASeqPower 1.54.0 实跑: depth=20, cv=0.4, FC=2.0 -> n = 6.861294 -> 7/组)',
+    citation: 'Hart, Therneau et al. (2013), J Comput Biol 20(12):970-978 & verified live Bioconductor RNASeqPower 1.54.0 output: rnapower(20, cv=0.4, effect=2, alpha=0.05, power=0.8) = 6.861294 -> 7/arm',
     inputs: {
       testScale: 'hart_single',
       readDepth: 20,
@@ -54,9 +57,9 @@ export const LITERATURE_BENCHMARKS: LiteratureBenchmarkCase[] = [
   {
     id: 'bench-rnaseqpower-hart-2013-fc15',
     procedureId: 'rnaseq-nb-de',
-    titleEn: 'Bulk RNA-Seq NB Count DE — Bioconductor RNASeqPower Vignette (Depth = 20, CV = 0.40, FC = 1.5, α = 0.05, Power = 80%)',
-    titleZh: 'Bulk RNA-Seq 负二项计数样本量 (Bioconductor RNASeqPower: depth=20, cv=0.4, FC=1.5 -> n = 20.052 -> 21/组)',
-    citation: 'Hart & Therneau, Bioconductor RNASeqPower Vignette p. 2: rnapower(20, cv=0.4, effect=1.5, alpha=0.05, power=0.8) = 20.051644 -> 21/arm',
+    titleEn: 'Bulk RNA-Seq NB Count DE — Bioconductor RNASeqPower 1.54.0 (Depth = 20, CV = 0.40, FC = 1.5, α = 0.05, Power = 80%)',
+    titleZh: 'Bulk RNA-Seq 负二项计数样本量 (Bioconductor RNASeqPower 1.54.0 实跑: depth=20, cv=0.4, FC=1.5 -> n = 20.05164 -> 21/组)',
+    citation: 'Hart & Therneau (2013) & verified live Bioconductor RNASeqPower 1.54.0 output: rnapower(20, cv=0.4, effect=1.5, alpha=0.05, power=0.8) = 20.05164 -> 21/arm',
     inputs: {
       testScale: 'hart_single',
       readDepth: 20,
@@ -76,9 +79,9 @@ export const LITERATURE_BENCHMARKS: LiteratureBenchmarkCase[] = [
     id: 'bench-rnaseqpower-manual-exact-pwr',
     procedureId: 'rnaseq-nb-de',
     solveTarget: 'power',
-    titleEn: 'Bulk RNA-Seq NB Achieved Power — Bioconductor RNASeqPower Manual (Depth = 50, CV = 0.60, FC = 2.0, n = 12/arm)',
-    titleZh: 'Bulk RNA-Seq 负二项计数精确把握度 (RNASeqPower Manual Ex. 1: depth=50, cv=0.6, FC=2, n=12 -> Power = 0.78650)',
-    citation: 'Bioconductor RNASeqPower::rnapower(50, cv=0.6, effect=2, n=12, alpha=0.05) = 0.7864965',
+    titleEn: 'Bulk RNA-Seq NB Achieved Power — Bioconductor RNASeqPower 1.54.0 (Depth = 50, CV = 0.60, FC = 2.0, n = 12/arm)',
+    titleZh: 'Bulk RNA-Seq 负二项计数精确把握度 (RNASeqPower 1.54.0 实跑: depth=50, cv=0.6, FC=2, n=12 -> Power = 0.786497)',
+    citation: 'Verified live Bioconductor RNASeqPower 1.54.0 output: rnapower(50, cv=0.6, effect=2, n=12, alpha=0.05) = 0.7864965',
     inputs: {
       testScale: 'hart_single',
       readDepth: 50,
@@ -99,7 +102,7 @@ export const LITERATURE_BENCHMARKS: LiteratureBenchmarkCase[] = [
     procedureId: 'scrnaseq-pseudobulk-design',
     titleEn: 'Multi-Donor scRNA-Seq Pseudobulk BH-FDR Design (Schmid et al. 2021 scPower: π = 15%, 4,000 Cells/Donor, FC = 1.8, FDR = 5%)',
     titleZh: '多供体 scRNA-Seq Pseudobulk 实验设计 (Schmid et al. 2021 scPower: 15% 亚群, 4000 细胞/供体, FC=1.8 -> 14/组)',
-    citation: 'Schmid et al. (2021), Nat Commun 12:6625 Eq. (2) hierarchical NB pseudobulk + BH-FDR (m=8000, m1=160, CV=0.35: n1=13 gives 0.75965; exact n1=14/arm gives α*=8.694e-4, power=0.80942)',
+    citation: 'Schmid et al. (2021), Nat Commun 12:6625 Eq. (2) hierarchical NB pseudobulk + BH-FDR (m=8000, m1=160, CV=0.35: n1=13 gives 0.75965; exact n1=14/arm gives α*=8.694e-4, power=0.80942); external scPower::power.de (MKmisc 2.0) matched-parameter check: n=13: 0.769 vs 0.760; n=14: 0.813 vs 0.809 (Δpower < 0.01, same 14/arm)',
     inputs: {
       cellsPerDonor: 4000,
       cellTypeFreq: 0.15,
@@ -123,9 +126,9 @@ export const LITERATURE_BENCHMARKS: LiteratureBenchmarkCase[] = [
     id: 'bench-gpc-purcell-bioc-ld-exact',
     procedureId: 'gwas-association-power',
     solveTarget: 'power',
-    titleEn: "GWAS 2-Locus LD Cochran-Armitage Trend Test — Bioconductor GeneticsDesign::GPC (pA=0.05, Tag pB=0.06, D'=0.90, n=500/500)",
-    titleZh: "GWAS 双位点 LD 趋势关联把握度 (Bioconductor GeneticsDesign::GPC.default: D'=0.90, 500/500 -> Power = 0.396312)",
-    citation: 'Purcell et al. (2003), Bioinformatics 19:149-150 & Bioconductor GeneticsDesign::GPC.default(0.05, 0.1, 1.414, 2, 0.9, 0.06, nCase=500) -> ncp=2.878885, power=0.39631201',
+    titleEn: "GWAS 2-Locus LD Cochran-Armitage Trend Test — Purcell et al. (2003) / Published GPC Value (pA=0.05, Tag pB=0.06, D'=0.90, n=500/500)",
+    titleZh: "GWAS 双位点 LD 趋势关联把握度 (Purcell et al. 2003 公式与 GPC 已发表算例值: D'=0.90, 500/500 -> Power = 0.396312)",
+    citation: "Purcell et al. (2003), Bioinformatics 19:149-150 two-locus LD trend formula & published GeneticsDesign::GPC documentation value (pA=0.05, Pd=0.1, RR=1.414/2.0, D'=0.9, pB=0.06, nCase=500 -> ncp=2.878885, published power=0.39631201)",
     inputs: {
       traitMode: 'case_control_trend',
       riskAlleleFreqPa: 0.05,
@@ -451,8 +454,8 @@ export const LITERATURE_BENCHMARKS: LiteratureBenchmarkCase[] = [
     id: 'bench-linear-reg-f2',
     procedureId: 'linear-regression',
     titleEn: "Linear Regression Non-Central F (u = 1 predictor, v = 0, f² = 0.15, α = 0.05, Power = 80%)",
-    titleZh: '线性回归精确非中心 F 检验 (u = 1, f² = 0.15 -> N = 55)',
-    citation: 'Cohen (1988) / G*Power Linear Multiple Regression (f² = 0.15, u = 1, Power = 0.80 -> N = 55)',
+    titleZh: '线性回归精确非中心 F 检验 (Cohen 1988 Ch. 9: u = 1, f² = 0.15 -> N = 55)',
+    citation: 'Cohen (1988), Ch. 9 analytical non-central F(1, N-2, λ = N * f²) formula (f² = 0.15, u = 1, Power = 0.80 -> N = 55)',
     inputs: {
       uPredictors: 1,
       vCovariates: 0,

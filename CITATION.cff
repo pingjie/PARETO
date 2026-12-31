@@ -11,11 +11,12 @@ abstract: >-
   models, sequencing rare-variant Burden and SKAT tests, Mendelian
   Randomization, microbiome PERMANOVA and Dirichlet-Multinomial designs, and
   clinical biostatistics—backed by an IEEE-754 TypeScript mathematical kernel,
-  a Rust/WebAssembly Monte Carlo accelerator, 30 live literature and
-  Bioconductor benchmarks, interactive tutorials, and reproducible R and Python
-  verification scripts. Free for noncommercial and academic use under the
-  PolyForm Noncommercial License 1.0.0; commercial use requires a separate
-  written license.
+  a Rust/WebAssembly Monte Carlo accelerator, 30 stratified benchmarks (9
+  verified against live-executed R package outputs and 21 against published
+  peer-reviewed values and analytical formulas), interactive tutorials, and
+  reproducible R and Python verification scripts. Free for noncommercial and
+  academic use under the PolyForm Noncommercial License 1.0.0; commercial use
+  requires a separate written license.
 authors:
   - family-names: "Ping"
     given-names: "Jie"
@@ -24,7 +25,7 @@ repository-code: "https://github.com/pingjie/PARETO"
 url: "https://pingjie.github.io/PARETO/"
 license: "PolyForm-Noncommercial-1.0.0"
 license-url: "https://github.com/pingjie/PARETO/blob/main/LICENSE"
-version: "0.1.0"
+version: "0.1.1"
 date-released: "2026-12-31"
 # doi: "10.5281/zenodo.XXXXXXX"
 keywords:

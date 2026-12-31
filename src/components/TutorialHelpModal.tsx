@@ -47,8 +47,10 @@ const TUTORIAL_CASE_STUDIES: TutorialCaseStudy[] = [
       'Evaluates a 2×2 Cartesian grid of per-gene read coverage (20 vs. 50 reads) and fold-change (1.5× vs. 2.0×) at biological CV = 0.40 across m = 15,000 genes (300 true DEGs). After loading, click "10,000× WASM Monte Carlo Check" to run Gamma-Poisson count simulation in WebAssembly.',
     descZh:
       '同时评估基因平均覆盖深度（20 与 50 reads）及表达倍数（1.5× 与 2.0×）组成的 2×2 网格（生物 CV = 0.40，总基因 m = 15,000，差异基因 m1 = 300）。载入后可点击「10,000 次 WASM 蒙特卡洛模拟核验」运行负二项计数模拟。',
-    verifyHintEn: 'Cross-verified against Bioconductor RNASeqPower::rnapower (Hart et al., 2013) & Bi & Liu (2016).',
-    verifyHintZh: '与 Bioconductor RNASeqPower::rnapower (Hart et al., 2013) 及 Bi & Liu (2016) 精确对齐。',
+    verifyHintEn:
+      'Matches live-executed Bioconductor RNASeqPower 1.54.0 (Hart et al., 2013) outputs & Bi & Liu (2016) BH-FDR formula.',
+    verifyHintZh:
+      '单基因检验与实跑 Bioconductor RNASeqPower 1.54.0 (Hart et al., 2013) 输出一致，全转录组遵循 Bi & Liu (2016) BH-FDR 公式。',
     inputs: {
       testScale: 'nb_bh_fdr',
       readDepth: '20, 50',
@@ -72,11 +74,13 @@ const TUTORIAL_CASE_STUDIES: TutorialCaseStudy[] = [
     titleEn: '2. Multi-Donor scRNA-Seq Rare (5%) vs. Abundant (15%) Cell-Type Pseudobulk Design',
     titleZh: '2. 多供体 scRNA-Seq 稀有亚群 (5%) 与常见亚群 (15%) Pseudobulk 队列设计',
     descEn:
-      'Models donor-level Negative Binomial pseudobulk aggregation (4,000 cells/donor, 25,000 reads/cell, FC = 1.8) without single-cell pseudoreplication, decomposing detection probability × conditional BH-FDR power and reporting iso-budget optimal donor/cell/depth allocation.',
+      'Models donor-level Negative Binomial pseudobulk aggregation (4,000 cells/donor, 25,000 reads/cell, FC = 1.8) without single-cell pseudoreplication, decomposing detection probability × conditional BH-FDR power and reporting iso-budget resource allocation across donors, cells, and read depth.',
     descZh:
-      '严格以供体为独立生物学重复（避免单细胞伪重复假阳性），计算 4,000 细胞/供体、25,000 reads/cell 下稀有与常见亚群所需供体样本数，并自动给出同等经费下的最优「供体数 × 细胞数 × 测序深度」配置。',
-    verifyHintEn: 'Follows Schmid et al. (2021, Nature Communications, scPower) & Zimmerman et al. (2021).',
-    verifyHintZh: '遵循 Schmid et al. (2021, Nature Communications, scPower) 与 Zimmerman et al. (2021) 方法学。',
+      '严格以供体为独立生物学重复（避免单细胞伪重复假阳性），计算 4,000 细胞/供体、25,000 reads/cell 下稀有与常见亚群所需供体样本数，并自动给出同等经费下的「供体数 × 细胞数 × 测序深度」配置。',
+    verifyHintEn:
+      'Implements Schmid et al. (2021, scPower) pseudobulk formula; matched-parameter DE kernel agrees with live scPower::power.de (MKmisc 2.0) within Δpower < 0.01.',
+    verifyHintZh:
+      '遵循 Schmid et al. (2021, scPower) 分层公式；匹配参数下 DE 内核与实跑 scPower::power.de (MKmisc 2.0) 输出差值 Δpower < 0.01（样本量结论一致）。',
     inputs: {
       cellsPerDonor: 4000,
       cellTypeFreq: '0.05, 0.15',
@@ -107,8 +111,10 @@ const TUTORIAL_CASE_STUDIES: TutorialCaseStudy[] = [
       "Computes exact 1-df non-central χ² sample size for the Cochran-Armitage linear trend test across per-allele relative risks (GRR = 1.20 vs. 1.30) under two-locus haplotype linkage disequilibrium (D' = 0.90) at genome-wide significance α = 5e-8.",
     descZh:
       "基于双位点单倍型连锁不平衡矩阵 (D' = 0.90) 与 Cochran-Armitage 趋势检验精确非中心 χ² 分布，对比等位基因相对风险 GRR = 1.20 与 1.30 在全基因组显著性阈值 α = 5e-8 下的样本量需求。",
-    verifyHintEn: 'Exact 8-decimal agreement with Purcell et al. (2003) & Bioconductor GeneticsDesign::GPC.',
-    verifyHintZh: '与 Purcell et al. (2003) 及 Bioconductor GeneticsDesign::GPC 保持小数点后 8 位一致。',
+    verifyHintEn:
+      'Matches the published Purcell et al. (2003) two-locus LD trend formula and published GeneticsDesign::GPC reference value (0.396312).',
+    verifyHintZh:
+      '与已发表的 Purcell et al. (2003) 双位点 LD 趋势公式及 GeneticsDesign::GPC 文献算例数值 (0.396312) 一致。',
     inputs: {
       traitMode: 'case_control_trend',
       riskAlleleFreqPa: 0.2,
@@ -135,8 +141,10 @@ const TUTORIAL_CASE_STUDIES: TutorialCaseStudy[] = [
       'Uses exact 4-cumulant Liu-Tang-Zhang non-central χ² quadratic-form matching for J = 25 rare variants (mean MAF = 0.2%, 40% causal, 50% protective) across ~20,000 protein-coding genes (α = 2.5e-6).',
     descZh:
       '采用 Liu-Tang-Zhang 四阶累积量非中心 χ² 混合二次型算法，针对含 50% 保护性双向罕见变异的基因区域（J = 25, 平均 MAF = 0.2%, α = 2.5e-6）求解外显子组测序样本量。',
-    verifyHintEn: 'Verified against Lee, Wu & Lin (2012, Biostatistics) & CRAN CompQuadForm::liu.',
-    verifyHintZh: '基于 Lee, Wu & Lin (2012, Biostatistics) 与 CRAN CompQuadForm::liu 算法构建。',
+    verifyHintEn:
+      'Matches the published Lee, Wu & Lin (2012, Biostatistics) & Liu-Tang-Zhang (2009) 4-cumulant non-central χ² analytical formula.',
+    verifyHintZh:
+      '与已发表的 Lee, Wu & Lin (2012, Biostatistics) 及 Liu-Tang-Zhang (2009) 四阶累积量非中心 χ² 解析公式一致。',
     inputs: {
       regionTest: 'skat',
       numVariants: 25,
@@ -161,8 +169,10 @@ const TUTORIAL_CASE_STUDIES: TutorialCaseStudy[] = [
       'Calculates outcome cohort sample size and expected first-stage instrument F-statistic across polygenic instrument variance explained (1.5% vs. 3.0% across K = 35 SNPs) for causal OR = 1.25 per 1-SD exposure.',
     descZh:
       '评估多基因工具变量解释度 R² = 1.5% 与 3.0%（K = 35 个独立 SNP）下检出因果比值比 OR = 1.25 所需的病例-对照总样本量，并自动核查第一阶段弱工具变量 F ≥ 10 阈值。',
-    verifyHintEn: 'Follows Brion, Shakhbazov & Visscher (2013, mRnd) & Burgess (2014, Int J Epidemiol).',
-    verifyHintZh: '遵循 Brion, Shakhbazov & Visscher (2013, mRnd) 与 Burgess (2014) 公式。',
+    verifyHintEn:
+      'Matches published tables and formulas of Brion, Shakhbazov & Visscher (2013, mRnd) & Burgess (2014, Int J Epidemiol).',
+    verifyHintZh:
+      '与 Brion, Shakhbazov & Visscher (2013, mRnd) 及 Burgess (2014) 已发表公式和表值一致。',
     inputs: {
       outcomeScale: 'binary_burgess',
       r2InstrumentXz: '0.015, 0.03',
@@ -185,9 +195,9 @@ const TUTORIAL_CASE_STUDIES: TutorialCaseStudy[] = [
     descEn:
       'Exact Owen/non-central t Two One-Sided Tests (TOST) sample size for a 2-sequence 4-period (TRTR/RTRT) replicate pharmacokinetic study, cutting required subjects in half relative to a standard 2×2 cross-over.',
     descZh:
-      '基于精确非中心 t 分布双单侧检验（TOST）计算 TRTR/RTRT 四周期完全重复交叉药代动力学等效性样本量，与 CRAN PowerTOST 精确一致。',
-    verifyHintEn: 'Exact match to CRAN PowerTOST::sampleN.TOST(design="2x2x4", CV=0.30, theta0=0.95) -> N = 20.',
-    verifyHintZh: '与 CRAN PowerTOST::sampleN.TOST(design="2x2x4", CV=0.30, theta0=0.95) -> N = 20 完全一致。',
+      '基于精确非中心 t 分布双单侧检验（TOST）计算 TRTR/RTRT 四周期完全重复交叉药代动力学等效性样本量，与实跑 CRAN PowerTOST 输出一致。',
+    verifyHintEn: 'Matches live-executed CRAN PowerTOST::sampleN.TOST(design="2x2x4", CV=0.30, theta0=0.95) -> N = 20.',
+    verifyHintZh: '与实跑 CRAN PowerTOST::sampleN.TOST(design="2x2x4", CV=0.30, theta0=0.95) -> N = 20 输出完全一致。',
     inputs: {
       designCode: '2x2x4',
       hypothesis: 'equivalence_be',

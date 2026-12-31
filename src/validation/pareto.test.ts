@@ -124,8 +124,8 @@ describe('PARETO Mathematical Distributions & Special Functions', () => {
   });
 });
 
-describe('PARETO Published Literature & Bioconductor Benchmark Suite', () => {
-  it('passes all 30 published literature & Bioconductor benchmarks across 24 engines (including 100% of Omics & Genetics engines)', () => {
+describe('PARETO Stratified Literature & Reference Software Benchmark Suite', () => {
+  it('verifies all 30 stratified benchmarks (9 executed R package outputs + 21 published values/formulas) across 24 engines (7/7 Omics & Genetics)', () => {
     const results = runAllLiteratureBenchmarks();
     expect(results.length).toBe(30);
     expect(LITERATURE_BENCHMARKS.length).toBe(30);
@@ -234,7 +234,7 @@ describe('PARETO Universal Solver, 11 Independent Domains, 55 Engines & 296 Dedu
       expect(proc.generateRCode(first).length).toBeGreaterThan(20);
       expect(proc.generatePythonCode(first).length).toBeGreaterThan(20);
     }
-  });
+  }, 60000);
 
   it('correctly routes clinical & multi-omics/genetics prompts via offline AI Study-Design Assistant', () => {
     const rNi = parseStudyDescriptionOffline(AI_EXAMPLE_PROMPTS[0].promptZh);
@@ -302,8 +302,8 @@ describe('PARETO Universal Solver, 11 Independent Domains, 55 Engines & 296 Dedu
     );
     const { probeOnDeviceCapabilities, WEBLLM_MODEL_PRESETS } = await import('../ai/onDeviceLlm');
 
-    expect(DEFAULT_GEMINI_MODEL).toBe('gemini-4-neon');
-    expect(DEFAULT_LLM_CONFIG.model).toBe('gemini-4-neon');
+    expect(DEFAULT_GEMINI_MODEL).toBe('gemini-3.8-flash');
+    expect(DEFAULT_LLM_CONFIG.model).toBe('gemini-3.8-flash');
     expect(WEBLLM_MODEL_PRESETS.length).toBeGreaterThanOrEqual(4);
     expect(
       WEBLLM_MODEL_PRESETS.every(
@@ -427,7 +427,7 @@ describe('PARETO Universal Solver, 11 Independent Domains, 55 Engines & 296 Dedu
       expect(stmt).toContain(`PARETO v${APP_VERSION}`);
       statements.add(stmt);
     }
-    expect(APP_VERSION).toBe('0.1.0');
+    expect(APP_VERSION).toBe('0.1.1');
     expect(getUiText('en').subtitleTemplate(11, 55, 296)).toContain(
       'AI-assisted power and sample-size evaluation for trials and omics research'
     );

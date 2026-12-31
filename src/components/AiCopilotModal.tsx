@@ -62,13 +62,17 @@ export function AiCopilotModal({
       if (raw) {
         const loaded = { ...DEFAULT_LLM_CONFIG, ...JSON.parse(raw) } as LlmProviderConfig;
         if (
-          loaded.provider === 'gemini' &&
-          (!loaded.model || loaded.model === DEFAULT_OPENAI_MODEL)
+          (loaded.provider === 'gemini' || loaded.provider === 'none') &&
+          (!loaded.model ||
+            loaded.model === DEFAULT_OPENAI_MODEL ||
+            (!loaded.apiKey && loaded.model === 'gemini-4-neon'))
         ) {
           loaded.model = DEFAULT_GEMINI_MODEL;
         } else if (
           loaded.provider === 'openai_compatible' &&
-          (!loaded.model || loaded.model === DEFAULT_GEMINI_MODEL)
+          (!loaded.model ||
+            loaded.model === DEFAULT_GEMINI_MODEL ||
+            loaded.model === 'gemini-4-neon')
         ) {
           loaded.model = DEFAULT_OPENAI_MODEL;
         }
@@ -94,12 +98,14 @@ export function AiCopilotModal({
     let nextModel = llmConfig.model;
     if (
       nextProvider === 'gemini' &&
-      (!nextModel || nextModel === DEFAULT_OPENAI_MODEL)
+      (!nextModel ||
+        nextModel === DEFAULT_OPENAI_MODEL ||
+        (!llmConfig.apiKey && nextModel === 'gemini-4-neon'))
     ) {
       nextModel = DEFAULT_GEMINI_MODEL;
     } else if (
       nextProvider === 'openai_compatible' &&
-      (!nextModel || nextModel === DEFAULT_GEMINI_MODEL)
+      (!nextModel || nextModel === DEFAULT_GEMINI_MODEL || nextModel === 'gemini-4-neon')
     ) {
       nextModel = DEFAULT_OPENAI_MODEL;
     }
@@ -285,7 +291,7 @@ export function AiCopilotModal({
                   className="field-control"
                   placeholder={
                     llmConfig.provider === 'gemini'
-                      ? 'Model name (e.g. gemini-4-neon)'
+                      ? 'Model name (e.g. gemini-3.8-flash)'
                       : 'Model name (e.g. gpt-4o-mini, deepseek-chat, qwen2.5)'
                   }
                   value={llmConfig.model}

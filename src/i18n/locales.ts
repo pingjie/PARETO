@@ -205,9 +205,10 @@ export const UI_TRANSLATIONS: Record<Language, UiTranslationBundle> = {
     pyScriptHeading: 'Reproducible Python (SciPy) Verification Script',
     closeBtn: 'Close',
     loadBtn: 'Load',
-    validationDialogTitle: (p, t) => `Published Literature & Bioconductor Benchmark Suite (${p}/${t} Passed)`,
+    validationDialogTitle: (p, t) =>
+      `Stratified Literature & Reference Software Benchmark Suite (${p}/${t} Passed)`,
     validationDialogCaption: (tc, ce, te) =>
-      `Every benchmark below executes live in your browser against published papers, Bioconductor/CRAN packages, and textbooks (${tc} cases covering ${ce} of ${te} engines, including 7/7 Multi-Omics & Statistical Genetics engines; cross-check remaining engines with exported R/Python scripts):`,
+      `${tc} benchmarks covering ${ce} of ${te} engines (including 7/7 Multi-Omics & Statistical Genetics engines), stratified by verification tier: 9 cases verified against live-executed R package outputs (RNASeqPower 1.54.0 [3], pwr [3], PowerTOST [2], and scPower DE kernel [1, Δpower < 0.01]) and 21 cases verified against published peer-reviewed values and analytical formulas (Purcell/GPC, SKAT, GWAPower, Brion, Burgess, Kelly, Jung, Diletti, Cohen, Chow, Farrington-Manning, A'Hern, Schoenfeld, Walter, Sozu, Fritz & MacKinnon, Quan, Wilks, Hanley). Remaining engines can be cross-checked with exported R/Python scripts:`,
     validationColBenchmark: 'Benchmark & Citation',
     validationColLiterature: 'Literature',
     validationColStatus: 'Status',
@@ -324,9 +325,9 @@ export const UI_TRANSLATIONS: Record<Language, UiTranslationBundle> = {
     pyScriptHeading: '可独立复现的 Python / SciPy 验证代码',
     closeBtn: '关闭',
     loadBtn: '载入复现',
-    validationDialogTitle: (p, t) => `公开文献与 Bioconductor 基准算例核验套件 (${p}/${t} 通过)`,
+    validationDialogTitle: (p, t) => `公开文献与参考软件包分级基准核验套件 (${p}/${t} 通过)`,
     validationDialogCaption: (tc, ce, te) =>
-      `以下 ${tc} 项公开论文、Bioconductor/CRAN 标准包及教科书基准算例（覆盖 ${te} 个核心引擎中的 ${ce} 个，其中多组学与统计遗传学 7/7 全覆盖）均在浏览器本地实时计算核对；其余引擎请结合导出的 R/Python 脚本独立复核：`,
+      `共 ${tc} 项基准算例（覆盖 ${te} 个核心引擎中的 ${ce} 个，多组学与统计遗传学 7/7 全覆盖），按证据等级分层核对：① 9 项与实跑 R 软件包输出一致（RNASeqPower 1.54.0 三例、pwr 三例、PowerTOST 两例、scPower DE 内核一例 [Δpower < 0.01，同为 14/组]）；② 21 项与已发表论文数值或解析公式一致（GeneticsDesign::GPC 文档值/Purcell 公式、SKAT、GWAPower、Brion、Burgess、Kelly、Jung、Diletti、Cohen、Chow、Farrington-Manning、A'Hern、Schoenfeld、Walter、Sozu、Fritz & MacKinnon、Quan、Wilks、Hanley 等）。其余引擎请结合导出的 R/Python 脚本独立复核：`,
     validationColBenchmark: '验证场景与文献出处',
     validationColLiterature: '文献标准值',
     validationColStatus: '状态',
@@ -443,9 +444,9 @@ export const UI_TRANSLATIONS: Record<Language, UiTranslationBundle> = {
     pyScriptHeading: '可獨立重現的 Python / SciPy 驗證程式碼',
     closeBtn: '關閉',
     loadBtn: '載入重現',
-    validationDialogTitle: (p, t) => `公開文獻與 Bioconductor 基準算例核驗套件 (${p}/${t} 通過)`,
+    validationDialogTitle: (p, t) => `公開文獻與參考套件分級基準核驗套件 (${p}/${t} 通過)`,
     validationDialogCaption: (tc, ce, te) =>
-      `以下 ${tc} 項公開論文、Bioconductor/CRAN 與教科書基準算例（涵蓋 ${te} 個核心引擎中的 ${ce} 個，其中多體學與統計遺傳學 7/7 全涵蓋）皆在瀏覽器本地即時計算比對；其餘引擎請結合匯出的 R/Python 腳本獨立複核：`,
+      `共 ${tc} 項基準算例（涵蓋 ${te} 個核心引擎中的 ${ce} 個，多體學與統計遺傳學 7/7 全涵蓋），依證據等級分層比對：① 9 項與實跑 R 套件輸出一致（RNASeqPower 1.54.0 三例、pwr 三例、PowerTOST 兩例、scPower DE 內核一例 [Δpower < 0.01，同為 14/組]）；② 21 項與已發表數值或解析公式一致（GeneticsDesign::GPC 文件值/Purcell 公式、SKAT、GWAPower、Brion、Burgess、Kelly、Jung、Diletti、Cohen、Chow、Farrington-Manning、A'Hern、Schoenfeld、Walter、Sozu、Fritz & MacKinnon、Quan、Wilks、Hanley 等）。其餘引擎請結合匯出的 R/Python 腳本獨立複核：`,
     validationColBenchmark: '驗證情境與文獻出處',
     validationColLiterature: '文獻標準值',
     validationColStatus: '狀態',
@@ -562,9 +563,10 @@ export const UI_TRANSLATIONS: Record<Language, UiTranslationBundle> = {
     pyScriptHeading: '再現可能な Python (SciPy) 検証スクリプト',
     closeBtn: '閉じる',
     loadBtn: '読込',
-    validationDialogTitle: (p, t) => `公開文献・Bioconductor ベンチマーク自動検証 (${p}/${t} 合格)`,
+    validationDialogTitle: (p, t) =>
+      `文献・参照Rパッケージ階層別ベンチマーク検証 (${p}/${t} 合格)`,
     validationDialogCaption: (tc, ce, te) =>
-      `公開論文・Bioconductor・教科書の ${tc} ベンチマーク（${te} エンジン中 ${ce} エンジンをカバー、オミクス・遺伝統計 7/7 エンジン網羅）をブラウザ内でリアルタイム照合します：`,
+      `全 ${tc} ベンチマーク（${te} エンジン中 ${ce} をカバー、オミクス・遺伝統計 7/7 網羅）：① 9 例は実行済 R パッケージ出力と一致（RNASeqPower 1.54.0 [3]、pwr [3]、PowerTOST [2]、scPower DE カーネル [1, Δpower < 0.01]）、② 21 例は既発表論文の数値表・解析公式と一致（Purcell/GPC、SKAT、GWAPower、Brion、Burgess、Kelly、Jung 等）：`,
     validationColBenchmark: '検証シナリオ・出典文献',
     validationColLiterature: '文献値',
     validationColStatus: '判定',
@@ -681,9 +683,10 @@ export const UI_TRANSLATIONS: Record<Language, UiTranslationBundle> = {
     pyScriptHeading: '재현 가능한 Python (SciPy) 검증 스크립트',
     closeBtn: '닫기',
     loadBtn: '불러오기',
-    validationDialogTitle: (p, t) => `출판 문헌 및 Bioconductor 벤치마크 검증 (${p}/${t} 통과)`,
+    validationDialogTitle: (p, t) =>
+      `출판 문헌 및 참조 R 패키지 계층별 벤치마크 검증 (${p}/${t} 통과)`,
     validationDialogCaption: (tc, ce, te) =>
-      `출판된 논문·Bioconductor·교과서의 ${tc}개 벤치마크(${te}개 엔진 중 ${ce}개 커버, 오믹스·통계유전학 7/7 엔진 포함)를 브라우저에서 실시간 대조합니다:`,
+      `총 ${tc}개 벤치마크(${te}개 엔진 중 ${ce}개 커버, 오믹스·통계유전학 7/7 포함): ① 9개는 실제 실행된 R 패키지 출력과 일치(RNASeqPower 1.54.0 [3], pwr [3], PowerTOST [2], scPower DE 커널 [1, Δpower < 0.01]), ② 21개는 출판된 수치 표 및 해석적 공식과 일치(Purcell/GPC, SKAT, GWAPower, Brion, Burgess, Kelly, Jung 등):`,
     validationColBenchmark: '검증 시나리오 및 출처',
     validationColLiterature: '문헌 기준값',
     validationColStatus: '상태',
@@ -800,9 +803,10 @@ export const UI_TRANSLATIONS: Record<Language, UiTranslationBundle> = {
     pyScriptHeading: 'Script de Verificación Reproducible en Python (SciPy)',
     closeBtn: 'Cerrar',
     loadBtn: 'Cargar',
-    validationDialogTitle: (p, t) => `Suite de Benchmarks con Literatura y Bioconductor (${p}/${t} Superados)`,
+    validationDialogTitle: (p, t) =>
+      `Suite Estratificada de Benchmarks: Literatura y Paquetes R (${p}/${t} Superados)`,
     validationDialogCaption: (tc, ce, te) =>
-      `${tc} casos de literatura publicada y Bioconductor que cubren ${ce} de los ${te} motores (incluyendo 7/7 motores de Ómica y Genética), ejecutados en vivo en su navegador:`,
+      `${tc} benchmarks que cubren ${ce} de ${te} motores (7/7 de Ómica y Genética): 9 verificados frente a salidas ejecutadas de paquetes R (RNASeqPower 1.54.0 [3], pwr [3], PowerTOST [2] y núcleo DE de scPower [1, Δpower < 0.01]) y 21 frente a tablas numéricas y fórmulas publicadas (Purcell/GPC, SKAT, GWAPower, Brion, Burgess, Kelly, Jung, etc.):`,
     validationColBenchmark: 'Escenario y Cita',
     validationColLiterature: 'Literatura',
     validationColStatus: 'Estado',
@@ -919,9 +923,10 @@ export const UI_TRANSLATIONS: Record<Language, UiTranslationBundle> = {
     pyScriptHeading: 'Script de Vérification Reproductible Python (SciPy)',
     closeBtn: 'Fermer',
     loadBtn: 'Charger',
-    validationDialogTitle: (p, t) => `Suite de Benchmarks Littérature & Bioconductor (${p}/${t} Réussis)`,
+    validationDialogTitle: (p, t) =>
+      `Suite Stratifiée de Benchmarks : Littérature & Paquets R (${p}/${t} Réussis)`,
     validationDialogCaption: (tc, ce, te) =>
-      `${tc} cas de référence publiés et Bioconductor couvrant ${ce} des ${te} moteurs (dont 7/7 moteurs Multi-Omiques & Génétique), exécutés en direct dans votre navigateur :`,
+      `${tc} benchmarks couvrant ${ce} des ${te} moteurs (dont 7/7 Multi-Omiques & Génétique) : 9 vérifiés sur les sorties exécutées de paquets R (RNASeqPower 1.54.0 [3], pwr [3], PowerTOST [2] et noyau DE scPower [1, Δpower < 0,01]) et 21 sur les valeurs publiées et formules analytiques (Purcell/GPC, SKAT, GWAPower, Brion, Burgess, Kelly, Jung, etc.) :`,
     validationColBenchmark: 'Scénario & Référence',
     validationColLiterature: 'Littérature',
     validationColStatus: 'Statut',
@@ -1038,9 +1043,10 @@ export const UI_TRANSLATIONS: Record<Language, UiTranslationBundle> = {
     pyScriptHeading: 'Reproduzierbares Python-(SciPy)-Prüfskript',
     closeBtn: 'Schließen',
     loadBtn: 'Laden',
-    validationDialogTitle: (p, t) => `Literatur- & Bioconductor-Benchmark-Prüfsuite (${p}/${t} Bestanden)`,
+    validationDialogTitle: (p, t) =>
+      `Abgestufte Literatur- & Referenzpaket-Benchmark-Suite (${p}/${t} Bestanden)`,
     validationDialogCaption: (tc, ce, te) =>
-      `${tc} publizierte Benchmarks und Bioconductor-Referenzen über ${ce} von ${te} Modulen (inkl. 7/7 Multi-Omics- & Genetik-Modulen) werden live im Browser geprüft:`,
+      `${tc} Benchmarks über ${ce} von ${te} Modulen (inkl. 7/7 Multi-Omics- & Genetik-Modulen): 9 gegen ausgeführte R-Paket-Ausgaben geprüft (RNASeqPower 1.54.0 [3], pwr [3], PowerTOST [2] und scPower-DE-Kernel [1, Δpower < 0,01]) und 21 gegen publizierte Tabellenwerte und analytische Formeln (Purcell/GPC, SKAT, GWAPower, Brion, Burgess, Kelly, Jung u. a.):`,
     validationColBenchmark: 'Szenario & Quelle',
     validationColLiterature: 'Literaturwert',
     validationColStatus: 'Status',
@@ -1157,9 +1163,10 @@ export const UI_TRANSLATIONS: Record<Language, UiTranslationBundle> = {
     pyScriptHeading: 'Script Reprodutível de Verificação em Python (SciPy)',
     closeBtn: 'Fechar',
     loadBtn: 'Carregar',
-    validationDialogTitle: (p, t) => `Suíte de Benchmarks com Literatura e Bioconductor (${p}/${t} Aprovados)`,
+    validationDialogTitle: (p, t) =>
+      `Suíte Estratificada de Benchmarks: Literatura e Pacotes R (${p}/${t} Aprovados)`,
     validationDialogCaption: (tc, ce, te) =>
-      `${tc} benchmarks publicados e Bioconductor cobrindo ${ce} dos ${te} motores (incluindo 7/7 motores de Ômicas e Genética), executados ao vivo no navegador:`,
+      `${tc} benchmarks cobrindo ${ce} dos ${te} motores (incluindo 7/7 de Ômicas e Genética): 9 verificados contra saídas executadas de pacotes R (RNASeqPower 1.54.0 [3], pwr [3], PowerTOST [2] e núcleo DE do scPower [1, Δpower < 0,01]) e 21 contra tabelas numéricas e fórmulas publicadas (Purcell/GPC, SKAT, GWAPower, Brion, Burgess, Kelly, Jung, etc.):`,
     validationColBenchmark: 'Cenário e Citação',
     validationColLiterature: 'Literatura',
     validationColStatus: 'Status',
