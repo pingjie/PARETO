@@ -1,8 +1,0 @@
-{
-  "mcpServers": {
-    "pareto": {
-      "command": "node",
-      "args": ["./mcp/pareto-mcp.mjs", "mcp"]
-    }
-  }
-}

@@ -27,3 +27,4 @@ dist-ssr
 manuscript/
 docs/*APPLICATION_NOTE*
 docs/*MANUSCRIPT*
+.mcp.json

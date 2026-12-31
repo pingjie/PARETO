@@ -59,8 +59,7 @@ PARETO exposes **4 orthogonal read-only MCP tools** (`pareto_search_procedures`,
 
 ### 1. Connect as an MCP Server (Antigravity / Claude Desktop / Claude Code / Cursor)
 
-- **Workspace auto-discovery**: [`.mcp.json`](./.mcp.json) is included at the repository root.
-- **Global `mcp_config.json` / `claude_desktop_config.json`** (see [`mcp/mcp_config.example.json`](./mcp/mcp_config.example.json)):
+- **Opt-in local configuration**: `.mcp.json` is not tracked in git by default; copy [`mcp/mcp_config.example.json`](./mcp/mcp_config.example.json) to `.mcp.json` at the repository root (or add the entry below to your client's `mcp_config.json` / `claude_desktop_config.json`, replacing `/ABSOLUTE/PATH/TO/PARETO` with your local path) to enable MCP tools:
 
 ```json
 {
