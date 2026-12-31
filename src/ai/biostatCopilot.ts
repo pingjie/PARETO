@@ -235,6 +235,250 @@ export function parseStudyDescriptionOffline(prompt: string): AiCopilotRecommend
     };
   }
 
+  // --- Advanced Multi-Omics, Statistical Genetics & Modern Trial/Causal Detectors ---
+  if (/msstats|proteom|metabolom|lipidom|蛋白质组|蛋白组|代谢组|脂质组|\btmt(?:pro)?\b|dia-?ms|lc-?ms/i.test(text)) {
+    params.assayPlatform = /\btmt|itraq|多通道|multiplex/i.test(text) ? 'tmt_multiplex' : 'label_free_dia';
+    const fcM = text.match(/(?:\bfc\b|fold[\s-]*change|倍数(?:变化)?)\s*[=:约为]?\s*(\d+(?:\.\d+)?)/i);
+    if (fcM) params.foldChange = Number(fcM[1]);
+    return {
+      procedureId: 'msstats-proteomics-design',
+      solveTarget: 'sample_size',
+      params,
+      rationaleZh: '识别到定量蛋白质组 / 代谢组质谱实验设计，已匹配 Choi et al. (2014, MSstats / MSstatsTMT) 混合效应方差分解与 BH-FDR 引擎。',
+      rationaleEn: 'Detected quantitative proteomics / metabolomics mass-spectrometry study; matched Choi et al. (2014, MSstats / MSstatsTMT) mixed-effects & BH-FDR engine.',
+      auditNotesZh: ['质谱实验中增加独立生物学受试者数 n 的效能收益远高于对同一标本重复进样（R > 1）。'],
+      auditNotesEn: ['In LC-MS/MS proteomics, adding independent biological replicates lowers total contrast SE far more effectively than technical replicate injections.'],
+      source: 'local_expert_engine',
+    };
+  }
+
+  if (/crispr|perturb-?seq|crop-?seq|mageck|sgrna|功能筛选|基因敲除文库/i.test(text)) {
+    params.screenModality = /perturb-?seq|crop-?seq|单细胞.*sgrna|single[\s-]*cell.*crispr/i.test(text)
+      ? 'perturb_seq_sc'
+      : 'bulk_crispr_screen';
+    const fcM = text.match(/(?:\bfc\b|fold[\s-]*change|倍数)\s*[=:约为]?\s*(\d+(?:\.\d+)?)/i);
+    if (fcM) params.foldChange = Number(fcM[1]);
+    return {
+      procedureId: 'crispr-pooled-screen-power',
+      solveTarget: 'sample_size',
+      params,
+      rationaleZh: '识别到混合 CRISPR 功能基因组筛选 / 单细胞 Perturb-seq 设计，已匹配 Li et al. (2014, MAGeCK) / Dixit et al. (2016) 多向导负二项聚合引擎。',
+      rationaleEn: 'Detected pooled CRISPR screen / single-cell Perturb-seq design; matched Li et al. (2014, MAGeCK) / Dixit et al. (2016) guide-aggregation engine.',
+      auditNotesZh: ['负向耗竭 CRISPR 筛选请务必在感染与传代全程维持 ≥ 500× 细胞/sgRNA 覆盖度，防止传代瓶颈随机漂变掩盖真实必需基因。'],
+      auditNotesEn: ['Maintain ≥ 500× bottleneck cell representation per sgRNA throughout passaging in dropout screens to prevent stochastic drift noise.'],
+      source: 'local_expert_engine',
+    };
+  }
+
+  if (/scopit|稀有(?:细胞)?亚群捕获|rare\s+(?:cell\s+)?subpopulation|空间转录组.*(?:fov|视野|roi)|spatial\s+(?:transcriptom|omics)|merfish|xenium|cosmx|codex/i.test(text)) {
+    const isSpatialFov = /fov|视野|\broi\b|merfish|xenium|cosmx|codex|空间转录组.*比较|spatial.*niche/i.test(text) && !/scopit/i.test(text);
+    params.designMode = isSpatialFov ? 'spatial_fov_roi' : 'scopit_rare_subpop';
+    return {
+      procedureId: 'spatial-scopit-fov-design',
+      solveTarget: 'sample_size',
+      params,
+      rationaleZh: '识别到单细胞稀有亚群捕获（SCOPIT）或空间组学多视野（FOV/ROI）设计，已匹配 Davis et al. (2019) / Baker et al. (2023) 引擎。',
+      rationaleEn: 'Detected SCOPIT rare cell-subpopulation capture or multi-FOV spatial omics study; matched Davis et al. (2019) / Baker et al. (2023) engine.',
+      auditNotesZh: ['多患者空间组学组间检验须以独立患者组织标本为统计单元，切勿将同一切片的多个 FOV 视为独立样本。'],
+      auditNotesEn: ['Spatial omics group comparisons must treat biological specimens—not individual FOVs within the same tissue—as independent replicates.'],
+      source: 'local_expert_engine',
+    };
+  }
+
+  if (/\bewas\b|表观基因组|甲基化芯片|dna\s+methylation|epicv?2?\b|450k|delta\s*beta|Δβ/i.test(text)) {
+    params.ewasDesign = /双生子|twin|配对|前后对照|paired|longitudinal/i.test(text)
+      ? 'paired_longitudinal_beta'
+      : 'case_control_beta';
+    if (!params.alpha) params.alpha = /450k/i.test(text) ? 2.4e-7 : 9e-8;
+    return {
+      procedureId: 'ewas-methylation-power',
+      solveTarget: 'sample_size',
+      params,
+      rationaleZh: '识别到 DNA 甲基化芯片表观基因组关联研究（EWAS），已匹配 Mansell et al. (2019, EPIC α=9e-8) / Tsai & Bell (2015) 引擎。',
+      rationaleEn: 'Detected DNA methylation array EWAS study; matched Mansell et al. (2019, EPIC α=9e-8) / Tsai & Bell (2015) engine.',
+      auditNotesZh: ['全血或混合组织 EWAS 建议预留细胞组分反卷积（如 Houseman / EpiDISH）协变量共线性引起的方差膨胀。'],
+      auditNotesEn: ['Account for Houseman/EpiDISH cell-type deconvolution covariates when exposure shifts tissue cell proportions.'],
+      source: 'local_expert_engine',
+    };
+  }
+
+  if (/greml|gcta|snp[\s-]*heritability|snp\s*遗传度|多基因风险评分|polygenic\s+risk\s+score|\bprs\b|avengeme/i.test(text)) {
+    params.geneticMethod = /\bprs\b|polygenic\s+risk\s+score|多基因风险评分|avengeme/i.test(text)
+      ? 'prs_target_avengeme'
+      : /病例对照|case[\s-]*control|liability|易感性/i.test(text)
+        ? 'greml_case_control'
+        : 'greml_quantitative';
+    const h2M = text.match(/(?:h\^?2|遗传度|heritability)\s*[=:约为]?\s*(0\.\d+)/i);
+    if (h2M) params.h2Snp = Number(h2M[1]);
+    return {
+      procedureId: 'greml-prs-heritability',
+      solveTarget: 'sample_size',
+      params,
+      rationaleZh: '识别到无关个体 GCTA-GREML SNP 遗传度或多基因风险评分（PRS）验证队列设计，已匹配 Visscher et al. (2014) / Dudbridge (2013, AVENGEME) 引擎。',
+      rationaleEn: 'Detected GCTA-GREML SNP-heritability or Polygenic Risk Score (PRS) target cohort design; matched Visscher et al. (2014) / Dudbridge (2013) engine.',
+      auditNotesZh: ['GCTA-GREML 标准误与总样本量 N 成反比（SE ≈ 316/N），而 PRS 预测解释度同时受外部发现集训练样本量 N_train 制约。'],
+      auditNotesEn: ['GCTA-GREML SE scales inversely with N (~316/N), while PRS predictive R² attenuates when discovery GWAS training N_train is finite.'],
+      source: 'local_expert_engine',
+    };
+  }
+
+  if (/pmsampsize|pmvalsampsize|\briley\b|tripod|临床预测模型|风险预测模型|clinical\s+prediction\s+model|prognostic\s+model.*shrinkage/i.test(text)) {
+    params.modelStage = /外部验证|external\s+validation|pmvalsampsize/i.test(text)
+      ? 'binary_external_validation'
+      : /生存|time[\s-]*to[\s-]*event|\bcox\b/i.test(text)
+        ? 'survival_development'
+        : /连续|线性预测|continuous/i.test(text)
+          ? 'continuous_development'
+          : 'binary_development';
+    return {
+      procedureId: 'prediction-model-riley',
+      solveTarget: 'sample_size',
+      params,
+      rationaleZh: '识别到多变量临床预测模型 / 医疗 AI 开发或外部验证需求，已匹配 TRIPOD+AI 推荐的 Riley et al. (2019/2020/2024, pmsampsize / pmvalsampsize) 引擎。',
+      rationaleEn: 'Detected multivariable clinical prediction / AI risk model design; matched TRIPOD+AI Riley et al. (2019/2020/2024, pmsampsize / pmvalsampsize) engine.',
+      auditNotesZh: ['候选参数自由度 P 须包含变量筛选前考虑的全部多分类哑变量、非线性样条（RCS）节点及交互项，切勿沿用粗糙的 10 EPV 经验法则。'],
+      auditNotesEn: ['Count all candidate dummy terms, nonlinear spline knots, and interactions in P prior to variable selection rather than using the outdated 10-EPV heuristic.'],
+      source: 'local_expert_engine',
+    };
+  }
+
+  if (/\bsimon\b.*(?:two[\s-]*stage|两阶段|phase\s*ii|optimal|minimax)|两阶段.*(?:minimax|optimal|单臂)/i.test(text)) {
+    params.designCriterion = /minimax|极小化最大/i.test(text)
+      ? 'minimax'
+      : /admissible|容许/i.test(text)
+        ? 'admissible'
+        : 'optimal';
+    return {
+      procedureId: 'simon-two-stage-phase2',
+      solveTarget: 'sample_size',
+      params,
+      rationaleZh: '识别到肿瘤 II 期单臂 Simon 两阶段无效早停设计，已匹配 Simon (1989) Optimal / Minimax 与 Jung (2004) 精确二项枚举引擎。',
+      rationaleEn: "Detected Phase II single-arm Simon's two-stage design; matched Simon (1989) exact Optimal / Minimax / Admissible binomial enumeration engine.",
+      auditNotesZh: ['Optimal 准则最小化无效药物下的期望暴露受试者数 EN(p₀)，而 Minimax 准则最小化最大计划入组例数 N。'],
+      auditNotesEn: ['Optimal minimizes expected enrollment EN(p₀) when a therapy is inactive, whereas Minimax minimizes maximum total sample size N.'],
+      source: 'local_expert_engine',
+    };
+  }
+
+  if (/proportional[\s-]*odds|比例优势|有序(?:多)?分类|modified\s+rankin|\bmrs\b.*(?:卒中|stroke|shift|偏移)|whitehead/i.test(text)) {
+    params.hypothesis = isNI ? 'non_inferiority' : 'inequality';
+    return {
+      procedureId: 'ordinal-proportional-odds',
+      solveTarget: 'sample_size',
+      params,
+      rationaleZh: '识别到有序多分类比例优势比（如卒中 mRS 量表偏移）临床试验设计，已匹配 Whitehead (1993, Hmisc::posamsize) 累积 Logit 引擎。',
+      rationaleEn: 'Detected ordered categorical proportional-odds (mRS / ordinal shift) design; matched Whitehead (1993, Hmisc::posamsize) cumulative logit engine.',
+      auditNotesZh: ['保留全量表有序等级信息（而非生硬二分类截断）通常可在相同临床效应下节省 20%~30% 随机化样本量。'],
+      auditNotesEn: ['Analyzing the full ordered scale via proportional odds typically saves 20%-30% sample size compared with arbitrary binary dichotomization.'],
+      source: 'local_expert_engine',
+    };
+  }
+
+  if (/fine[\s-]*gray|竞争风险|competing\s+risk|subdistribution\s+hazard|\bshr\b/i.test(text)) {
+    return {
+      procedureId: 'competing-risks-fine-gray',
+      solveTarget: 'sample_size',
+      params,
+      rationaleZh: '识别到存在竞争风险事件的生存分析设计，已匹配 Fine & Gray (1999) / Latouche et al. (2004) 亚分布风险比（sHR）引擎。',
+      rationaleEn: 'Detected competing-risks time-to-event design; matched Fine & Gray (1999) / Latouche et al. (2004) subdistribution hazard ratio (sHR) engine.',
+      auditNotesZh: ['当非目标死因或移植相关死亡等竞争事件发生率较高时，请使用真实累积发生率（CIF）而非传统 1-KM 估计规划主事件数。'],
+      auditNotesEn: ['Specify true Cause-1 Cumulative Incidence Function (CIF) rather than 1 - Kaplan-Meier, which overestimates event incidence under competing risks.'],
+      source: 'local_expert_engine',
+    };
+  }
+
+  if (/\brmst\b|限制性平均生存|restricted\s+mean\s+survival|延迟起效|delayed\s+(?:treatment\s+)?(?:effect|separation)|非比例风险/i.test(text)) {
+    params.hypothesis = isNI ? 'non_inferiority' : 'inequality';
+    return {
+      procedureId: 'rmst-nonph-survival',
+      solveTarget: 'sample_size',
+      params,
+      rationaleZh: '识别到非比例风险 / 免疫治疗延迟分离限制性平均生存时间（ΔRMST）设计，已匹配 Royston & Parmar (2013) / Luo et al. (2019, SSRMST) 引擎。',
+      rationaleEn: 'Detected non-proportional hazards / delayed-effect Restricted Mean Survival Time (ΔRMST) design; matched Royston & Parmar (2013) / Luo et al. (2019) engine.',
+      auditNotesZh: ['请确保总试验随访跨度（入组期 + 最短继续随访期）覆盖预设里程碑时间窗 τ，以保证 τ 处 Kaplan-Meier 积分可识别。'],
+      auditNotesEn: ['Ensure maximum follow-up (accrual + minimum follow-up) exceeds milestone horizon τ so Kaplan-Meier RMST(τ) is identifiable without tail extrapolation.'],
+      source: 'local_expert_engine',
+    };
+  }
+
+  if (/mixture\s+cure|混合治愈|长期治愈率|long[\s-]*term\s+cure|cure[\s-]*(?:fraction|model|plateau|survival)|nphmc|\bcar-?t\b.*治愈/i.test(text)) {
+    return {
+      procedureId: 'mixture-cure-survival',
+      solveTarget: 'sample_size',
+      params,
+      rationaleZh: '识别到具有长期临床治愈平台期的混合治愈生存试验设计，已匹配 Wang, Zhang & Lu (2012, NPHMC) 比例风险混合治愈引擎。',
+      rationaleEn: 'Detected curative plateau survival trial; matched Wang, Zhang & Lu (2012, NPHMC) proportional-hazards mixture cure engine.',
+      auditNotesZh: ['治愈模型试验需规划充分的末例继续随访期（通常 ≥ 2~3 倍未治愈亚群中位复发时间），以便可靠区分长期治愈平台与潜伏期延缓。'],
+      auditNotesEn: ['Plan mature follow-up (≥ 2-3× uncured median event time) to distinguish long-term cure plateau gains from uncured latency delays.'],
+      source: 'local_expert_engine',
+    };
+  }
+
+  if (/匹配病例对照|matched\s+case[\s-]*control|dupont|epi\.sscc|嵌套病例对照|nested\s+case[\s-]*control/i.test(text)) {
+    return {
+      procedureId: 'matched-case-control-dupont',
+      solveTarget: 'sample_size',
+      params,
+      rationaleZh: '识别到 1:M 个体匹配或队列嵌套病例对照研究，已匹配 Dupont (1988, epiR::epi.sscc) 含对内暴露相关性 φ 的精确引擎。',
+      rationaleEn: 'Detected 1:M matched / nested case-control study; matched Dupont (1988, epiR::epi.sscc) correlated-exposure engine.',
+      auditNotesZh: ['缺乏先验匹配暴露相关性时，Dupont (1988) 建议保守取 φ = 0.20，避免独立性假设（φ = 0）低估所需病例匹配集数量。'],
+      auditNotesEn: ['When within-pair exposure correlation φ is unknown, Dupont (1988) recommends setting φ = 0.20 rather than assuming independence (φ = 0).'],
+      source: 'local_expert_engine',
+    };
+  }
+
+  if (/倾向(?:性)?评分|propensity\s+score|\biptw\b|overlap\s+weight|重叠权重|目标试验模拟|target\s+trial\s+emulation/i.test(text)) {
+    params.weightEstimand = /overlap|重叠权重|\bato\b/i.test(text)
+      ? 'overlap_ato'
+      : /\batt\b/i.test(text)
+        ? 'iptw_att'
+        : /matching\s+weight|匹配权重/i.test(text)
+          ? 'matching_atm'
+          : 'iptw_ate';
+    return {
+      procedureId: 'propensity-score-iptw-power',
+      solveTarget: 'sample_size',
+      params,
+      rationaleZh: '识别到观察性真实世界倾向性评分加权 / 目标试验模拟因果推断设计，已匹配 Austin (2021) / Li, Thomas & Li (2019) Kish 有效样本量引擎。',
+      rationaleEn: 'Detected observational propensity-score weighting / Target Trial Emulation study; matched Austin (2021) / Li et al. (2019) Kish VIF & ESS engine.',
+      auditNotesZh: ['当倾向性评分区分度 C_PS ≥ 0.80（强混杂）时，传统 IPTW 易受极端权重膨胀影响，改用重叠权重（Overlap Weights）可显著提升有效样本量 ESS。'],
+      auditNotesEn: ['When PS C-statistic ≥ 0.80 (strong confounding), Overlap Weights (ATO) avoid extreme-weight inflation and preserve much higher effective sample size than IPTW-ATE.'],
+      source: 'local_expert_engine',
+    };
+  }
+
+  if (/\bsmart\b.*(?:动态|自适应|dtr|regime|两阶段)|动态治疗策略|dynamic\s+treatment\s+regime|微随机|micro[\s-]*randomized|\bmrt\b.*(?:mhealth|push|prompt|wearable|decision)|jitai/i.test(text)) {
+    params.adaptiveTrialType = /微随机|micro[\s-]*randomized|\bmrt\b|jitai/i.test(text)
+      ? 'mrt_proximal_excursion'
+      : 'smart_two_stage_dtr';
+    return {
+      procedureId: 'smart-mrt-adaptive-design',
+      solveTarget: 'sample_size',
+      params,
+      rationaleZh: '识别到序贯多阶段适应性随机试验（SMART）或数字医疗微随机试验（MRT），已匹配 Murphy (2005) / Liao et al. (2016, MRTSampleSize) 引擎。',
+      rationaleEn: 'Detected two-stage SMART dynamic treatment regime or mHealth Micro-Randomized Trial (MRT); matched Murphy (2005) / Liao et al. (2016) engine.',
+      auditNotesZh: ['微随机试验（MRT）务必如实估计受试者平均可接收推送可用率（τ_avail < 1），可用率减半会使所需入组人数近似翻倍。'],
+      auditNotesEn: ['In mHealth MRTs, account realistically for participant availability τ_avail < 1; halving availability approximately doubles required participants.'],
+      source: 'local_expert_engine',
+    };
+  }
+
+  if (/\bmrmc\b|多阅片者|multi[\s-]*reader|obuchowski|concordance\s+correlation|一致性相关系数|\bccc\b.*(?:lin|一致|assay|平台)/i.test(text)) {
+    params.studyModality = /\bmrmc\b|多阅片者|multi[\s-]*reader|obuchowski/i.test(text)
+      ? 'mrmc_obuchowski_roc'
+      : 'lin_ccc_assay';
+    return {
+      procedureId: 'ccc-and-mrmc-diagnostic',
+      solveTarget: 'sample_size',
+      params,
+      rationaleZh: '识别到多阅片者多病例（MRMC）影像诊断 ROC 或 Lin 一致性相关系数（CCC）验证研究，已匹配 Obuchowski-Rockette-Hillis / Lin (1989) 引擎。',
+      rationaleEn: "Detected Multi-Reader Multi-Case (MRMC) imaging ROC or Lin's Concordance Correlation (CCC) validation study; matched Obuchowski-Rockette-Hillis / Lin (1989) engine.",
+      auditNotesZh: ['MRMC 影像研究中阅片医师人数 J 与病例数 N 共同决定统计把握度上限，请同时核查结果中的固定阅片人数理论最大把握度。'],
+      auditNotesEn: ['In MRMC reader studies, finite reader count J imposes an asymptotic power ceiling even as case N grows; inspect maxPowerInfiniteCasesAtJ in summary metrics.'],
+      source: 'local_expert_engine',
+    };
+  }
+
   // Multi-Omics & Statistical Genetics Specialized Detectors (v0.3.0)
   if (/scrna|single[\s-]*cell|单细胞|pseudobulk|scpower|cells\s*\/\s*donor|细胞\s*\/\s*供体/i.test(text)) {
     const cellsM = text.match(/(\d{3,6})\s*(?:个)?(?:单)?细胞|(\d{3,6})\s*cells/i);

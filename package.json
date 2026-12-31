@@ -1,7 +1,7 @@
 {
   "name": "pareto",
   "private": false,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "PARETO — Power And Resource Evaluation for Trials and Omics: AI-assisted power and sample-size evaluation for trials and omics research (free for noncommercial use)",
   "license": "PolyForm-Noncommercial-1.0.0",
   "author": "Jie Ping <pingjie811@gmail.com>",

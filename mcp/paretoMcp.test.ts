@@ -44,7 +44,7 @@ describe('PARETO MCP JSON-RPC 2.0 Core, Deterministic Guardrails & Agent Skill',
     };
     expect(initResult.protocolVersion).toBe('2025-03-26');
     expect(initResult.serverInfo.name).toBe(PARETO_MCP_SERVER_NAME);
-    expect(initResult.serverInfo.version).toBe('0.2.0');
+    expect(initResult.serverInfo.version).toBe('0.3.0');
     expect(initResult.instructions).toContain('PolyForm Noncommercial License 1.0.0');
 
     // Notifications must return null (zero stdout response)
@@ -95,7 +95,7 @@ describe('PARETO MCP JSON-RPC 2.0 Core, Deterministic Guardrails & Agent Skill',
       'Unknown parameter "hallucinated_effect_key"'
     );
 
-    // 3. Multi-parameter grid evaluation + methodological advisory checks
+    // 3. Multi-parameter grid evaluation + methodological advisory checks (including new v0.3.0 engines)
     const gwasEval = callParetoMcpTool('pareto_evaluate_design', {
       procedureId: 'gwas-association-power',
       solveTarget: 'sample_size',
@@ -116,6 +116,46 @@ describe('PARETO MCP JSON-RPC 2.0 Core, Deterministic Guardrails & Agent Skill',
     expect(gwasRes.gridRowCount).toBe(2);
     expect(gwasRes.rows[1].totalN).toBe(3921);
     expect(gwasRes.benchmarkEvidence.tier).toBe('published_value_or_formula');
+
+    const rileyEval = callParetoMcpTool('pareto_evaluate_design', {
+      procedureId: 'prediction-model-riley',
+      solveTarget: 'sample_size',
+      params: {
+        modelStage: 'binary_development',
+        prevalencePhi: 0.174,
+        candidateParamsP: 24,
+        r2Anticipated: 0.288,
+        shrinkageTarget: 0.9,
+      },
+    });
+    expect(rileyEval.isError).toBe(false);
+    const rileyRes = rileyEval.result as {
+      rows: Array<{ totalN: number }>;
+      methodologicalAdvisories: string[];
+    };
+    expect(rileyRes.rows[0].totalN).toBe(662);
+    expect(rileyRes.methodologicalAdvisories.some((a) => a.includes('candidateParamsP'))).toBe(
+      true
+    );
+
+    const simonEval = callParetoMcpTool('pareto_evaluate_design', {
+      procedureId: 'simon-two-stage-phase2',
+      solveTarget: 'sample_size',
+      params: {
+        designCriterion: 'optimal',
+        p0Unacceptable: 0.1,
+        p1Desirable: 0.3,
+        alpha: 0.05,
+        power: 0.8,
+      },
+    });
+    expect(simonEval.isError).toBe(false);
+    expect(
+      (simonEval.result as { rows: Array<{ totalN: number; n1: number }> }).rows[0].totalN
+    ).toBe(29);
+    expect(
+      (simonEval.result as { rows: Array<{ totalN: number; n1: number }> }).rows[0].n1
+    ).toBe(10);
 
     // 4. Verification bundle export (English + Chinese + R + Python)
     const verifyOut = callParetoMcpTool('pareto_export_verification', {
@@ -140,7 +180,7 @@ describe('PARETO MCP JSON-RPC 2.0 Core, Deterministic Guardrails & Agent Skill',
       benchmarkEvidence: { tier: string };
     };
     expect(verifyRes.selectedRow.totalN).toBe(20);
-    expect(verifyRes.englishDraftStatement).toContain('PARETO v0.2.0');
+    expect(verifyRes.englishDraftStatement).toContain('PARETO v0.3.0');
     expect(verifyRes.translatedDraftStatement.length).toBeGreaterThan(30);
     expect(verifyRes.rVerificationScript.length).toBeGreaterThan(30);
     expect(verifyRes.pythonVerificationScript.length).toBeGreaterThan(30);
@@ -164,7 +204,7 @@ describe('PARETO MCP JSON-RPC 2.0 Core, Deterministic Guardrails & Agent Skill',
     expect((randOut.result as { csv: string }).csv).toContain('SUBJ-0024');
   });
 
-  it('serves MCP resources with exact 9 live-R + 21 published-value/formula benchmark stratification and study-design prompts', () => {
+  it('serves MCP resources with exact 9 live-R + 41 published-value/formula benchmark stratification and study-design prompts', () => {
     expect(LIVE_EXECUTED_R_BENCHMARK_IDS.size).toBe(9);
 
     const benchRes = handleMcpJsonRpcPayload({
@@ -180,15 +220,19 @@ describe('PARETO MCP JSON-RPC 2.0 Core, Deterministic Guardrails & Agent Skill',
     const parsedBench = JSON.parse(contents[0].text) as {
       totalCases: number;
       passedCases: number;
+      coveredEngines: number;
+      totalEngines: number;
       tierBreakdown: {
         live_r_package_output: number;
         published_value_or_formula: number;
       };
     };
-    expect(parsedBench.totalCases).toBe(30);
-    expect(parsedBench.passedCases).toBe(30);
+    expect(parsedBench.totalCases).toBe(50);
+    expect(parsedBench.passedCases).toBe(50);
+    expect(parsedBench.coveredEngines).toBe(39);
+    expect(parsedBench.totalEngines).toBe(70);
     expect(parsedBench.tierBreakdown.live_r_package_output).toBe(9);
-    expect(parsedBench.tierBreakdown.published_value_or_formula).toBe(21);
+    expect(parsedBench.tierBreakdown.published_value_or_formula).toBe(41);
 
     const promptRes = handleMcpJsonRpcPayload({
       jsonrpc: '2.0',
@@ -237,7 +281,7 @@ describe('PARETO MCP JSON-RPC 2.0 Core, Deterministic Guardrails & Agent Skill',
       version: string;
       rows: Array<{ n1: number; monteCarloCheck?: { wasmAccelerated: boolean; simulatedPower: number } }>;
     };
-    expect(cliResult.version).toBe('0.2.0');
+    expect(cliResult.version).toBe('0.3.0');
     expect(cliResult.rows[0].n1).toBe(7);
     expect(cliResult.rows[0].monteCarloCheck?.wasmAccelerated).toBe(true);
     expect(cliResult.rows[0].monteCarloCheck?.simulatedPower).toBeGreaterThan(0.75);
@@ -303,7 +347,7 @@ describe('PARETO MCP JSON-RPC 2.0 Core, Deterministic Guardrails & Agent Skill',
       result: { structuredContent: { rows: Array<{ totalN: number }> } };
     };
     expect(r1.id).toBe(101);
-    expect(r1.result.serverInfo.version).toBe('0.2.0');
+    expect(r1.result.serverInfo.version).toBe('0.3.0');
     expect(r2.id).toBe(102);
     expect(r2.result.structuredContent.rows[0].totalN).toBe(20);
   });

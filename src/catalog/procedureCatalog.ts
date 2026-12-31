@@ -1,5 +1,7 @@
 import { ADVANCED_CLINICAL_PROCEDURES } from '../engine/procedures/advancedClinicalProcedures';
+import { ADVANCED_OMICS_PROCEDURES } from '../engine/procedures/advancedOmicsProcedures';
 import { MEANS_PROCEDURES } from '../engine/procedures/meansProcedures';
+import { MODERN_TRIALS_CAUSAL_PROCEDURES } from '../engine/procedures/modernTrialsAndCausalProcedures';
 import { OMICS_GENETICS_PROCEDURES } from '../engine/procedures/omicsGeneticsProcedures';
 import { PROPORTIONS_PROCEDURES } from '../engine/procedures/proportionsProcedures';
 import { REGRESSION_DIAGNOSTIC_PROCEDURES } from '../engine/procedures/regressionDiagnosticProcedures';
@@ -17,6 +19,7 @@ import type {
 
 export const ALL_PROCEDURES: ProcedureDefinition[] = [
   ...OMICS_GENETICS_PROCEDURES,
+  ...ADVANCED_OMICS_PROCEDURES,
   ...MEANS_PROCEDURES,
   ...PROPORTIONS_PROCEDURES,
   ...SURVIVAL_RATES_PROCEDURES,
@@ -26,6 +29,7 @@ export const ALL_PROCEDURES: ProcedureDefinition[] = [
   ...WAVE2_PROCEDURES,
   ...WAVE3_PROCEDURES,
   ...WAVE4_PROCEDURES,
+  ...MODERN_TRIALS_CAUSAL_PROCEDURES,
 ];
 
 export const PROCEDURE_MAP: Record<string, ProcedureDefinition> = Object.fromEntries(
@@ -43,12 +47,12 @@ export const METHOD_DOMAINS: MethodDomainMeta[] = [
     order: 1,
     nameEn: 'Multi-Omics & Statistical Genetics',
     nameZh: '多组学与统计遗传学设计',
-    groupEn: 'RNA-Seq, scRNA-Seq, GWAS, WES/SKAT, MR & Microbiome',
-    groupZh: '转录组、单细胞、GWAS、罕见变异、MR 与微生物组',
+    groupEn: 'RNA-Seq, scRNA, Spatial, Proteomics, EWAS, GWAS/SKAT, GREML/PRS, CRISPR & Microbiome',
+    groupZh: '转录组、单细胞/空间、蛋白代谢组、EWAS、GWAS/SKAT、遗传度/PRS、CRISPR 与微生物组',
     descriptionEn:
-      'Negative Binomial bulk RNA-seq (RNASeqPower & BH-FDR), multi-donor scRNA-seq pseudobulk & budget optimization (scPower), microarray/proteomics BH-FDR (Jung 2005), GWAS Cochran-Armitage trend & QTL (GPC), WES/WGS rare-variant Burden & SKAT, Mendelian Randomization (mRnd/Burgess), and microbiome/spatial PERMANOVA & Dirichlet-Multinomial.',
+      'Negative Binomial bulk RNA-seq (RNASeqPower & BH-FDR), multi-donor scRNA-seq pseudobulk (scPower), spatial FOV & SCOPIT rare-cell discovery, MSstats DIA/TMT proteomics & metabolomics, EPICv2/450K EWAS methylation, GWAS LD trend & QTL (GPC), WES/WGS Burden & SKAT, GCTA-GREML SNP-heritability & PRS (AVENGEME), Mendelian Randomization (mRnd/Burgess), MAGeCK/Perturb-seq CRISPR screens, and microbiome PERMANOVA & Dirichlet-Multinomial.',
     descriptionZh:
-      'Bulk RNA-Seq 负二项计数差异表达（RNASeqPower & BH-FDR）、多供体单细胞转录组 Pseudobulk 与预算优化（scPower）、高维组学 FDR（Jung 2005）、GWAS 趋势检验与 eQTL、外显子罕见变异 Burden & SKAT、孟德尔随机化（mRnd/Burgess）及微生物组/空间组学 PERMANOVA 与 Dirichlet-Multinomial。',
+      'Bulk RNA-Seq 负二项（RNASeqPower & BH-FDR）、多供体 scRNA-Seq Pseudobulk（scPower）、空间组学 FOV 与 SCOPIT 稀有细胞捕获、MSstats 定量蛋白代谢组、EPICv2/450K 甲基化 EWAS、GWAS 趋势与 QTL、罕见变异 Burden & SKAT、GCTA-GREML 遗传度与 PRS、孟德尔随机化、CRISPR/Perturb-seq 功能筛选及微生物组 PERMANOVA 与 Dirichlet-Multinomial。',
   },
   {
     id: 'domain-continuous',
@@ -67,24 +71,24 @@ export const METHOD_DOMAINS: MethodDomainMeta[] = [
     order: 3,
     nameEn: 'Proportions & Categorical Contingency',
     nameZh: '比例与分类列联表',
-    groupEn: 'Binary & Categorical Outcomes',
-    groupZh: '二分类与多分类结局',
+    groupEn: 'Binary, Matched & Ordinal Outcomes',
+    groupZh: '二分类、匹配病例对照与有序分类结局',
     descriptionEn:
-      'Exact binomial and normal Z single-proportion tests, McNemar paired binary, two independent proportions (Farrington-Manning, Pooled/Unpooled Z, Yates), chi-square contingency, and stratified CMH.',
+      'Exact binomial and normal Z single-proportion tests, McNemar paired binary, two independent proportions (Farrington-Manning, Pooled/Unpooled Z, Yates), chi-square contingency, stratified CMH, Whitehead proportional-odds ordinal scales (mRS), and Dupont 1:M matched case-control studies.',
     descriptionZh:
-      '单组率精确二项与正态检验、配对 McNemar、两独立比例（Farrington-Manning 似然得分法等）、多组卡方与分层 CMH 检验。',
+      '单组率精确二项与正态检验、配对 McNemar、两独立比例（Farrington-Manning 似然得分法等）、多组卡方、分层 CMH、Whitehead 有序多分类比例优势比（卒中 mRS 量表）及 Dupont 1:M 匹配病例对照研究。',
   },
   {
     id: 'domain-survival-rates',
     order: 4,
     nameEn: 'Survival, Event Rates & Hierarchical Composites',
     nameZh: '生存时间、事件率与复合终点',
-    groupEn: 'Time-to-Event, Counts & Composites',
-    groupZh: '时间-事件、计数率与多重终点',
+    groupEn: 'PH/Non-PH Survival, Competing Risks, Cure & Counts',
+    groupZh: '比例/非比例风险生存、竞争风险、治愈模型与复合终点',
     descriptionEn:
-      'Logrank/Cox survival with accrual and follow-up, Poisson incidence and vaccine efficacy, overdispersed negative binomial rates, win-ratio prioritized composites, and co-primary endpoints.',
+      'Logrank/Cox survival, Restricted Mean Survival Time (ΔRMST) under delayed immuno-oncology separation, PH mixture cure-rate models (NPHMC), Fine-Gray competing risks (sHR), Poisson & negative binomial event rates, win-ratio prioritized composites, and co-primary endpoints.',
     descriptionZh:
-      '入组随访 Logrank/Cox 生存模型、泊松发生率与疫苗保护率、负二项复发计数、分层 Win-Ratio 胜率比及共同主要终点。',
+      'Logrank/Cox 生存、免疫延迟起效限制性平均生存时间（ΔRMST）、长期治愈混合生存模型（NPHMC）、Fine-Gray 竞争风险（sHR）、泊松发生率与疫苗效力、负二项复发计数、Win-Ratio 胜率比及共同主要终点。',
   },
   {
     id: 'domain-crossover-pk',
@@ -103,48 +107,48 @@ export const METHOD_DOMAINS: MethodDomainMeta[] = [
     order: 6,
     nameEn: 'Sequential, Adaptive, Bayesian & MRCT',
     nameZh: '序贯、适应性、贝叶斯与多中心桥接',
-    groupEn: 'Interim, Platform & Bayesian Trials',
-    groupZh: '期中监控、平台试验与贝叶斯决策',
+    groupEn: 'Two-Stage Phase II, Interim, Platform & Bayesian Trials',
+    groupZh: 'Simon 两阶段、期中监控、平台试验与贝叶斯决策',
     descriptionEn:
-      'Lan-DeMets group-sequential boundaries, conditional power & SSR, MAMS platform trials, Bayesian assurance, conjugate posterior / Phase I CRM dose-finding, and MRCT regional consistency.',
+      "Simon's two-stage Phase II exact Optimal/Minimax/Admissible designs, Lan-DeMets group-sequential boundaries, conditional power & SSR, MAMS platform trials, Bayesian assurance, conjugate posterior / Phase I CRM dose-finding, and MRCT regional consistency.",
     descriptionZh:
-      'Lan-DeMets 成组序贯边界、条件把握度与样本量重估、MAMS 多臂多阶段平台设计、贝叶斯 Assurance、CRM 剂量探索及国际多中心区域一致性。',
+      'Simon 两阶段 II 期精确 Optimal/Minimax 设计、Lan-DeMets 成组序贯边界、条件把握度与样本量重估、MAMS 多臂多阶段平台设计、贝叶斯 Assurance、CRM 剂量探索及国际多中心区域一致性。',
   },
   {
     id: 'domain-clustered-longitudinal',
     order: 7,
     nameEn: 'Cluster-Randomized, Longitudinal & N-of-1',
     nameZh: '整群随机、纵向混合模型与单病例设计',
-    groupEn: 'Correlated & Multi-Level Designs',
-    groupZh: '多水平整群与重复测量纵向设计',
+    groupEn: 'Correlated, Dynamic SMART/MRT & Multi-Level Designs',
+    groupZh: '整群、纵向重复测量、动态 SMART 与数字微随机设计',
     descriptionEn:
-      'Parallel and Hussey-Hughes stepped-wedge cluster-randomized trials, longitudinal repeated-measures mixed models / GEE, and AR(1) single-case (AB)^K designs.',
+      'Parallel and Hussey-Hughes stepped-wedge cluster-randomized trials, longitudinal repeated-measures mixed models / GEE, two-stage SMART dynamic treatment regimes, mHealth Micro-Randomized Trials (MRT), and AR(1) single-case (AB)^K designs.',
     descriptionZh:
-      '平行与阶梯楔形整群随机试验、纵向重复测量混合效应模型（MMRM/GEE）及自相关单病例 (AB)^K 交替设计。',
+      '平行与阶梯楔形整群随机试验、纵向重复测量混合效应模型（MMRM/GEE）、两阶段 SMART 动态治疗策略、数字医疗微随机试验（MRT）及自相关单病例 (AB)^K 交替设计。',
   },
   {
     id: 'domain-regression-mediation',
     order: 8,
     nameEn: 'Regression, Generalized Models & Mediation',
-    nameZh: '回归模型、两部分模型与中介路径',
-    groupEn: 'Multivariable & Structural Models',
-    groupZh: '多变量回归与路径模型',
+    nameZh: '回归模型、临床预测模型与因果加权',
+    groupEn: 'Multivariable, TRIPOD+AI Prediction & Causal PS Models',
+    groupZh: '多变量回归、Riley 临床预测模型、因果倾向加权与中介路径',
     descriptionEn:
-      'Multiple linear regression, multivariable logistic and Cox proportional-hazards regression, mediation indirect effects (a·b), and zero-inflated two-part semicontinuous models.',
+      'Multiple linear, logistic, and Cox regression, Riley TRIPOD+AI clinical prediction model development & external validation (pmsampsize/pmvalsampsize), observational propensity-score IPTW & Overlap weighting (Target Trial Emulation), mediation indirect effects (a·b), and two-part semicontinuous models.',
     descriptionZh:
-      '多重线性回归、多因素 Logistic 与 Cox 比例风险回归、中介间接效应（a·b）及零膨胀两部分半连续模型。',
+      '多重线性/Logistic/Cox 回归、Riley 临床预测与 AI 模型开发及外部验证（pmsampsize/pmvalsampsize）、观察性倾向评分 IPTW/重叠加权因果推断、中介间接效应（a·b）及零膨胀两部分模型。',
   },
   {
     id: 'domain-diagnostic-agreement',
     order: 9,
     nameEn: 'Diagnostic Accuracy, ROC & Agreement',
-    nameZh: '诊断准确性、ROC 与一致性评价',
-    groupEn: 'Biomarker Diagnostics & Reliability',
-    groupZh: '生物标志物诊断效能与测量信度',
+    nameZh: '诊断准确性、多阅片者 ROC 与一致性评价',
+    groupEn: 'Biomarker Diagnostics, MRMC Imaging & Reliability',
+    groupZh: '生物标志物诊断、多阅片者影像 MRMC 与测量信度',
     descriptionEn:
-      "Hanley-McNeil ROC AUC, prevalence-adjusted joint sensitivity & specificity, Bland-Altman limits of agreement, Pearson correlation, ICC, Cohen's kappa, and Cronbach's alpha.",
+      "Hanley-McNeil ROC AUC, Obuchowski-Rockette-Hillis Multi-Reader Multi-Case (MRMC) imaging ROC, prevalence-adjusted sensitivity & specificity, Lin's Concordance Correlation (CCC), Bland-Altman LoA, Pearson correlation, ICC, Cohen's kappa, and Cronbach's alpha.",
     descriptionZh:
-      "ROC 曲线下面积 AUC、纳入患病率的灵敏度与特异度、Bland-Altman 一致性界限、相关系数、组内相关 ICC、Kappa 与量表 Cronbach's α。",
+      "ROC 曲线下面积 AUC、多阅片者多病例（MRMC）影像诊断 ROC、灵敏度与特异度、Lin 一致性相关系数 CCC、Bland-Altman 界限、相关系数、组内相关 ICC、Kappa 与量表 Cronbach's α。",
   },
   {
     id: 'domain-precision-intervals',
@@ -172,9 +176,9 @@ export const METHOD_DOMAINS: MethodDomainMeta[] = [
   },
 ];
 
-/** Exact 1-to-1 partition mapping all 55 procedures into the 11 methodology domains */
+/** Exact 1-to-1 partition mapping all 70 procedures into the 11 methodology domains */
 export const PROCEDURE_DOMAIN_MAP: Record<string, string> = {
-  // 1. Multi-Omics & Statistical Genetics (7)
+  // 1. Multi-Omics & Statistical Genetics (12)
   'rnaseq-nb-de': 'domain-omics-genetics',
   'scrnaseq-pseudobulk-design': 'domain-omics-genetics',
   'gwas-association-power': 'domain-omics-genetics',
@@ -182,48 +186,62 @@ export const PROCEDURE_DOMAIN_MAP: Record<string, string> = {
   'mendelian-randomization-mrnd': 'domain-omics-genetics',
   'microbiome-permanova-dmm': 'domain-omics-genetics',
   'microarray-rnaseq-fdr': 'domain-omics-genetics',
+  'msstats-proteomics-design': 'domain-omics-genetics',
+  'spatial-scopit-fov-design': 'domain-omics-genetics',
+  'ewas-methylation-power': 'domain-omics-genetics',
+  'greml-prs-heritability': 'domain-omics-genetics',
+  'crispr-pooled-screen-power': 'domain-omics-genetics',
   // 2. Continuous & Rank Comparisons (5)
   'one-sample-mean': 'domain-continuous',
   'paired-means': 'domain-continuous',
   'two-sample-means': 'domain-continuous',
   'one-way-anova': 'domain-continuous',
   'nonparametric-mann-whitney': 'domain-continuous',
-  // 3. Proportions & Categorical Contingency (5)
+  // 3. Proportions & Categorical Contingency (7)
   'one-proportion': 'domain-proportions',
   'paired-proportions-mcnemar': 'domain-proportions',
   'two-proportions': 'domain-proportions',
   'chi-square-proportions': 'domain-proportions',
   'stratified-cmh-proportions': 'domain-proportions',
-  // 4. Survival, Event Rates & Hierarchical Composites (5)
+  'ordinal-proportional-odds': 'domain-proportions',
+  'matched-case-control-dupont': 'domain-proportions',
+  // 4. Survival, Event Rates & Hierarchical Composites (8)
   'logrank-survival': 'domain-survival-rates',
   'two-poisson-rates': 'domain-survival-rates',
   'negative-binomial-rates': 'domain-survival-rates',
   'win-ratio-composite': 'domain-survival-rates',
   'co-primary-multiple-endpoints': 'domain-survival-rates',
+  'competing-risks-fine-gray': 'domain-survival-rates',
+  'rmst-nonph-survival': 'domain-survival-rates',
+  'mixture-cure-survival': 'domain-survival-rates',
   // 5. Cross-Over, Bioequivalence & Nonlinear Kinetics (4)
   'crossover-2x2-be': 'domain-crossover-pk',
   'higher-order-crossover': 'domain-crossover-pk',
   'crossover-binary-proportions': 'domain-crossover-pk',
   'michaelis-menten-kinetics': 'domain-crossover-pk',
-  // 6. Sequential, Adaptive, Bayesian & MRCT (6)
+  // 6. Sequential, Adaptive, Bayesian & MRCT (7)
   'group-sequential': 'domain-adaptive-bayesian',
   'conditional-power-ssr': 'domain-adaptive-bayesian',
   'mams-platform-design': 'domain-adaptive-bayesian',
   'bayesian-assurance': 'domain-adaptive-bayesian',
   'bayesian-crm-and-posterior': 'domain-adaptive-bayesian',
   'bridging-study-iche5': 'domain-adaptive-bayesian',
-  // 7. Cluster-Randomized, Longitudinal & N-of-1 (4)
+  'simon-two-stage-phase2': 'domain-adaptive-bayesian',
+  // 7. Cluster-Randomized, Longitudinal & N-of-1 (5)
   'cluster-randomized': 'domain-clustered-longitudinal',
   'stepped-wedge-crd': 'domain-clustered-longitudinal',
   'longitudinal-gee-mixed': 'domain-clustered-longitudinal',
   'single-case-abk-design': 'domain-clustered-longitudinal',
-  // 8. Regression, Generalized Models & Mediation (5)
+  'smart-mrt-adaptive-design': 'domain-clustered-longitudinal',
+  // 8. Regression, Generalized Models & Mediation (7)
   'linear-regression': 'domain-regression-mediation',
   'logistic-regression': 'domain-regression-mediation',
   'cox-regression': 'domain-regression-mediation',
   'mediation-indirect-effect': 'domain-regression-mediation',
   'two-part-semicontinuous': 'domain-regression-mediation',
-  // 9. Diagnostic Accuracy, ROC & Agreement (7)
+  'prediction-model-riley': 'domain-regression-mediation',
+  'propensity-score-iptw-power': 'domain-regression-mediation',
+  // 9. Diagnostic Accuracy, ROC & Agreement (8)
   'roc-auc': 'domain-diagnostic-agreement',
   'diagnostic-sensitivity-specificity': 'domain-diagnostic-agreement',
   'bland-altman': 'domain-diagnostic-agreement',
@@ -231,6 +249,7 @@ export const PROCEDURE_DOMAIN_MAP: Record<string, string> = {
   'icc-agreement': 'domain-diagnostic-agreement',
   'cohen-kappa-agreement': 'domain-diagnostic-agreement',
   'cronbach-alpha': 'domain-diagnostic-agreement',
+  'ccc-and-mrmc-diagnostic': 'domain-diagnostic-agreement',
   // 10. Precision, Reference Intervals & Safety Surveillance (3)
   'confidence-intervals-precision': 'domain-precision-intervals',
   'intervals-tolerance-exponential-pilot': 'domain-precision-intervals',
@@ -1307,6 +1326,696 @@ function buildDesignPresets(): DesignPresetEntry[] {
       presetParams: { numFactors: kFac, fractionP: fracP, cohenF: 0.25, centerPoints: fracP > 0 ? 4 : 0 },
     });
   }
+
+  // --- v0.3.0 Expansion: 5 Advanced Multi-Omics & Statistical Genetics Engines (30 presets) ---
+  // 1g. Quantitative Proteomics & Metabolomics Mixed-Effects Design (MSstats / MSstatsTMT, 6 presets)
+  for (const preset of [
+    {
+      titleEn: 'Label-Free DIA Tissue Proteomics — MSstats Mixed-Effects BH-FDR = 5% (5,000 Proteins, FC = 1.5, σ_bio = 0.40)',
+      titleZh: '非标记 DIA 组织蛋白质组 — MSstats 混合效应 BH-FDR = 5%（5,000 蛋白, FC = 1.5, σ_bio = 0.40）',
+      params: { assayPlatform: 'label_free_dia', fdrMode: 'proteome_bh_fdr', foldChange: 1.5, sdBioLog2: 0.4, sdTechLog2: 0.15, sdPeptideLog2: 0.25, peptidesPerProtein: 5, missingnessRate: 0.15, totalProteins: 5000, daProteins: 150, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: 'Clinical Plasma / Serum DIA Proteomics — High Biological Variance (1,200 Proteins, FC = 1.75, σ_bio = 0.65)',
+      titleZh: '临床血浆/血清非标 DIA 蛋白质组 — 高个体变异队列（1,200 蛋白, FC = 1.75, σ_bio = 0.65）',
+      params: { assayPlatform: 'label_free_dia', fdrMode: 'proteome_bh_fdr', foldChange: 1.75, sdBioLog2: 0.65, sdTechLog2: 0.18, sdPeptideLog2: 0.3, peptidesPerProtein: 4, missingnessRate: 0.2, totalProteins: 1200, daProteins: 60, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: 'Untargeted LC-MS Metabolomics / Lipidomics Cohort (1,500 Features, F = 1 Peak, FC = 1.6, BH-FDR = 5%)',
+      titleZh: '非靶向液质代谢组 / 脂质组队列（1,500 代谢特征, 单峰定量 F = 1, FC = 1.6, BH-FDR = 5%）',
+      params: { assayPlatform: 'label_free_dia', fdrMode: 'proteome_bh_fdr', foldChange: 1.6, sdBioLog2: 0.5, sdTechLog2: 0.15, sdPeptideLog2: 0.15, peptidesPerProtein: 1, missingnessRate: 0.1, totalProteins: 1500, daProteins: 75, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: 'TMTpro 16-Plex Multiplexed Proteomics with 2 Bridge Channels (7,000 Proteins, FC = 1.4, MSstatsTMT)',
+      titleZh: 'TMTpro 16 通道同位素标记蛋白组（含 2 桥接内标通道, 7,000 蛋白, FC = 1.4, MSstatsTMT）',
+      params: { assayPlatform: 'tmt_multiplex', fdrMode: 'proteome_bh_fdr', tmtChannelsPerPlex: 16, tmtBridgeChannels: 2, foldChange: 1.4, sdBioLog2: 0.3, sdTechLog2: 0.12, sdPeptideLog2: 0.22, peptidesPerProtein: 6, missingnessRate: 0.08, totalProteins: 7000, daProteins: 200, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: 'TMTpro 18-Plex Phosphoproteomics Perturbation Study (12,000 Phosphosites, F = 1 Site, FC = 1.8)',
+      titleZh: 'TMTpro 18 通道磷酸化修饰蛋白组学研究（12,000 磷酸化位点, F = 1, FC = 1.8）',
+      params: { assayPlatform: 'tmt_multiplex', fdrMode: 'proteome_bh_fdr', tmtChannelsPerPlex: 18, tmtBridgeChannels: 2, foldChange: 1.8, sdBioLog2: 0.35, sdTechLog2: 0.15, sdPeptideLog2: 0.28, peptidesPerProtein: 1, missingnessRate: 0.15, totalProteins: 12000, daProteins: 300, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: 'Targeted PRM / MRM Biomarker Verification Assay (Single Protein Exact t-Test, FC = 1.5, σ_bio = 0.50)',
+      titleZh: '靶向质谱 PRM / MRM 候选蛋白标志物定量验证（单蛋白精确非中心 t 检验, FC = 1.5, σ_bio = 0.50）',
+      params: { assayPlatform: 'label_free_dia', fdrMode: 'single_protein_t', foldChange: 1.5, sdBioLog2: 0.5, sdTechLog2: 0, sdPeptideLog2: 0, peptidesPerProtein: 5, missingnessRate: 0, alpha: 0.05, power: 0.8 },
+    },
+  ] as OmicsPresetSpec[]) {
+    add({
+      procedureId: 'msstats-proteomics-design',
+      hypothesisType: 'inequality',
+      titleEn: preset.titleEn,
+      titleZh: preset.titleZh,
+      presetParams: preset.params,
+    });
+  }
+
+  // 1h. Spatial Omics FOV Sampling & Single-Cell SCOPIT Rare Subpopulation Discovery (6 presets)
+  for (const preset of [
+    {
+      titleEn: 'SCOPIT Single Rare Cell Subpopulation Atlas Discovery (π = 1.0%, ≥ 10 Cells at 95% Probability)',
+      titleZh: 'SCOPIT 单一稀有细胞亚群图谱捕获（占比 1.0%, 至少捕获 10 个细胞, 95% 成功概率）',
+      params: { designMode: 'scopit_rare_subpop', rareFreqPi: 0.01, minCellsCapture: 10, numRarePopulationsK: 1, power: 0.95 },
+    },
+    {
+      titleEn: 'SCOPIT Ultra-Rare Stem/Progenitor State Discovery (π = 0.2%, ≥ 15 Cells at 95% Probability)',
+      titleZh: 'SCOPIT 超罕见干/祖细胞状态发现（占比 0.2%, 至少捕获 15 个细胞, 95% 成功概率）',
+      params: { designMode: 'scopit_rare_subpop', rareFreqPi: 0.002, minCellsCapture: 15, numRarePopulationsK: 1, power: 0.95 },
+    },
+    {
+      titleEn: 'SCOPIT Joint Discovery of K = 5 Rare Cell States (Each π = 0.5%, ≥ 20 Cells Jointly at 95% Probability)',
+      titleZh: 'SCOPIT 同时捕获 K = 5 类稀有细胞亚群多项分布设计（每类 0.5%, 各 ≥ 20 个细胞, 95% 联合概率）',
+      params: { designMode: 'scopit_rare_subpop', rareFreqPi: 0.005, minCellsCapture: 20, numRarePopulationsK: 5, power: 0.95 },
+    },
+    {
+      titleEn: 'Spatial Transcriptomics (Xenium / CosMx / MERFISH) Multi-FOV Niche Comparison (6 FOVs/Patient, FC = 1.75)',
+      titleZh: '空间转录组（Xenium / CosMx / MERFISH）多视野生态位富集比较（6 FOV/患者, FC = 1.75）',
+      params: { designMode: 'spatial_fov_roi', rareFreqPi: 0.04, fovsPerSpecimen: 6, cellsPerFov: 1500, spatialLog2Fc: 1.75, sdPatientSpatial: 0.55, sdWithinTissueFov: 0.7, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: 'Multiplexed Tissue Imaging (CODEX / IMC) Tumor Tertiary Lymphoid Structure ROI Design (10 ROIs/Biopsy, FC = 2.0)',
+      titleZh: '多重组织成像（CODEX / IMC）三级淋巴结构空间 ROI 采样设计（10 ROI/活检, FC = 2.0）',
+      params: { designMode: 'spatial_fov_roi', rareFreqPi: 0.02, fovsPerSpecimen: 10, cellsPerFov: 1200, spatialLog2Fc: 2.0, sdPatientSpatial: 0.65, sdWithinTissueFov: 0.9, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: 'Whole-Slide High-Density Spatial Atlas Niche Comparison (20 FOVs/Specimen, Subtle FC = 1.5)',
+      titleZh: '全切片高密度空间图谱邻域微效比较（20 FOV/标本, 温和富集倍数 FC = 1.5）',
+      params: { designMode: 'spatial_fov_roi', rareFreqPi: 0.08, fovsPerSpecimen: 20, cellsPerFov: 2500, spatialLog2Fc: 1.5, sdPatientSpatial: 0.45, sdWithinTissueFov: 0.6, alpha: 0.05, power: 0.85 },
+    },
+  ] as OmicsPresetSpec[]) {
+    add({
+      procedureId: 'spatial-scopit-fov-design',
+      hypothesisType: preset.params.designMode === 'scopit_rare_subpop' ? 'estimation' : 'inequality',
+      titleEn: preset.titleEn,
+      titleZh: preset.titleZh,
+      presetParams: preset.params,
+    });
+  }
+
+  // 1i. Epigenome-Wide Association Study (EWAS) DNA Methylation Array Power (6 presets)
+  for (const preset of [
+    {
+      titleEn: 'Illumina MethylationEPICv2 Case-Control EWAS — Moderate Shift (|Δβ| = 5%, σ_β = 0.06, α = 9×10⁻⁸)',
+      titleZh: 'Illumina EPICv2 病例对照全表观基因组 EWAS — 中等甲基化差异（|Δβ| = 5%, σ_β = 0.06, α = 9×10⁻⁸）',
+      params: { ewasDesign: 'case_control_beta', deltaBeta: 0.05, baselineBeta0: 0.5, sdBiologicalBeta: 0.06, sdTechnicalBeta: 0.015, cellCovariateCount: 8, r2ExposureCellComp: 0.1, alpha: 9e-8, power: 0.8 },
+    },
+    {
+      titleEn: 'Illumina MethylationEPICv2 Environmental / Aging EWAS — Subtle Shift (|Δβ| = 2%, σ_β = 0.05, α = 9×10⁻⁸)',
+      titleZh: 'Illumina EPICv2 环境暴露/衰老微效 EWAS（|Δβ| = 2%, σ_β = 0.05, α = 9×10⁻⁸）',
+      params: { ewasDesign: 'case_control_beta', deltaBeta: 0.02, baselineBeta0: 0.45, sdBiologicalBeta: 0.05, sdTechnicalBeta: 0.012, cellCovariateCount: 10, r2ExposureCellComp: 0.15, alpha: 9e-8, power: 0.8 },
+    },
+    {
+      titleEn: 'Tumor vs. Normal Tissue 450K / EPIC EWAS — Strong Hypermethylation (|Δβ| = 12%, α = 2.4×10⁻⁷)',
+      titleZh: '肿瘤对比癌旁组织甲基化芯片 EWAS — 强高甲基化差异（|Δβ| = 12%, α = 2.4×10⁻⁷）',
+      params: { ewasDesign: 'case_control_beta', deltaBeta: 0.12, baselineBeta0: 0.2, sdBiologicalBeta: 0.1, sdTechnicalBeta: 0.015, cellCovariateCount: 6, r2ExposureCellComp: 0.2, alpha: 2.4e-7, power: 0.9 },
+    },
+    {
+      titleEn: 'Discordant Monozygotic Twin EWAS — High Within-Pair Correlation (ρ = 0.75, |Δβ| = 3%, α = 9×10⁻⁸)',
+      titleZh: '表型不一致同卵双生子配对 EWAS — 高对内相关性（ρ = 0.75, |Δβ| = 3%, α = 9×10⁻⁸, Tsai & Bell 2015）',
+      params: { ewasDesign: 'paired_longitudinal_beta', deltaBeta: 0.03, baselineBeta0: 0.5, sdBiologicalBeta: 0.06, sdTechnicalBeta: 0.012, pairedCorrelationRho: 0.75, cellCovariateCount: 6, alpha: 9e-8, power: 0.8 },
+    },
+    {
+      titleEn: 'Longitudinal Pre/Post Clinical Intervention Paired Blood EWAS (ρ = 0.65, |Δβ| = 4%, α = 9×10⁻⁸)',
+      titleZh: '临床药物干预前后自身配对全血甲基化 EWAS（ρ = 0.65, |Δβ| = 4%, α = 9×10⁻⁸）',
+      params: { ewasDesign: 'paired_longitudinal_beta', deltaBeta: 0.04, baselineBeta0: 0.4, sdBiologicalBeta: 0.06, sdTechnicalBeta: 0.015, pairedCorrelationRho: 0.65, cellCovariateCount: 8, alpha: 9e-8, power: 0.8 },
+    },
+    {
+      titleEn: 'Targeted Pyrosequencing / Amplicon Bisulfite CpG Validation (10 Candidate CpGs Bonferroni α = 0.005, |Δβ| = 4%)',
+      titleZh: '靶向焦磷酸测序 / 扩增子甲基化候选位点独立验证（10 位点校正 α = 0.005, |Δβ| = 4%）',
+      params: { ewasDesign: 'case_control_beta', deltaBeta: 0.04, baselineBeta0: 0.35, sdBiologicalBeta: 0.07, sdTechnicalBeta: 0.01, cellCovariateCount: 4, r2ExposureCellComp: 0.05, alpha: 0.005, power: 0.85 },
+    },
+  ] as OmicsPresetSpec[]) {
+    add({
+      procedureId: 'ewas-methylation-power',
+      hypothesisType: 'inequality',
+      titleEn: preset.titleEn,
+      titleZh: preset.titleZh,
+      presetParams: preset.params,
+    });
+  }
+
+  // 1j. SNP-Heritability (GCTA-GREML) & Polygenic Risk Score Target-Cohort Power (6 presets)
+  for (const preset of [
+    {
+      titleEn: 'GCTA-GREML Quantitative Trait SNP-Heritability in Unrelated Cohort (h²_SNP = 20%, v_G = 2×10⁻⁵, Visscher 2014)',
+      titleZh: 'GCTA-GREML 无关个体数量性状 SNP 遗传度估计（h²_SNP = 20%, v_G = 2×10⁻⁵, Visscher 2014）',
+      params: { geneticMethod: 'greml_quantitative', h2Snp: 0.2, varGrmOffDiag: 2e-5, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: 'GCTA-GREML Highly Polygenic Biomarker / Anthropometric Trait (h²_SNP = 35%, Power = 90%)',
+      titleZh: 'GCTA-GREML 中高遗传度分子/人体测量数量性状（h²_SNP = 35%, 把握度 90%）',
+      params: { geneticMethod: 'greml_quantitative', h2Snp: 0.35, varGrmOffDiag: 2e-5, alpha: 0.05, power: 0.9 },
+    },
+    {
+      titleEn: 'GCTA-GREML 1:1 Ascertained Case-Control Liability Heritability — Common Disease (K = 5%, h²_L = 20%)',
+      titleZh: 'GCTA-GREML 1:1 病例对照常见病易感性尺度遗传度（人群患病率 K = 5%, h²_L = 20%）',
+      params: { geneticMethod: 'greml_case_control', h2Snp: 0.2, prevalenceK: 0.05, sampleCasePropP: 0.5, varGrmOffDiag: 2e-5, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: 'GCTA-GREML Case-Control Psychiatric / Rare Complex Disorder (K = 1%, P = 50%, h²_L = 25%)',
+      titleZh: 'GCTA-GREML 低患病率复杂精神/神经疾病遗传度（患病率 K = 1%, 1:1 抽样, h²_L = 25%）',
+      params: { geneticMethod: 'greml_case_control', h2Snp: 0.25, prevalenceK: 0.01, sampleCasePropP: 0.5, varGrmOffDiag: 2e-5, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: 'Polygenic Risk Score (PRS) Quantitative Target Cohort Validation (Discovery N_train = 100k, h² = 25%, AVENGEME)',
+      titleZh: '多基因风险评分（PRS）连续表型独立队列验证（发现集 N = 10 万, h² = 25%, Dudbridge AVENGEME）',
+      params: { geneticMethod: 'prs_target_avengeme', h2Snp: 0.25, discoveryTrainN: 100000, effectiveSnpsM: 60000, causalFractionPi: 1.0, prevalenceK: 0, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: 'Bayesian Shrinkage PRS (LDpred2 / PRS-CS) Clinical Case-Control Stratification (N_train = 250k, K = 5%, π_c = 0.15)',
+      titleZh: '贝叶斯稀疏收缩 PRS（LDpred2 / PRS-CS）临床病例对照风险分层验证（训练 N = 25 万, K = 5%, π_c = 0.15）',
+      params: { geneticMethod: 'prs_target_avengeme', h2Snp: 0.2, discoveryTrainN: 250000, effectiveSnpsM: 60000, causalFractionPi: 0.15, prevalenceK: 0.05, sampleCasePropP: 0.3, alpha: 0.01, power: 0.9 },
+    },
+  ] as OmicsPresetSpec[]) {
+    add({
+      procedureId: 'greml-prs-heritability',
+      hypothesisType: 'inequality',
+      titleEn: preset.titleEn,
+      titleZh: preset.titleZh,
+      presetParams: preset.params,
+    });
+  }
+
+  // 1k. Pooled CRISPR Screen & Single-Cell Perturb-Seq Design (6 presets)
+  for (const preset of [
+    {
+      titleEn: 'Genome-Wide Brunello CRISPRko Proliferation Dropout Screen (19,000 Genes × 4 sgRNAs, 500× Rep, FC = 2.0)',
+      titleZh: '全基因组 Brunello CRISPRko 必需基因负向耗竭筛选（19,000 基因 × 4 sgRNA, 500× 覆盖, FC = 2.0）',
+      params: { screenModality: 'bulk_crispr_screen', foldChange: 2.0, guidesPerGene: 4, guideEfficacy: 0.8, cellRepresentation: 500, readsPerGuide: 400, cvGuideOverdisp: 0.3, withinGeneRho: 0.15, libraryGenes: 19000, expectedHitGenes: 500, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: 'Genome-Wide Drug-Resistance Synthetic-Lethal CRISPR Screen — Subtle Sensitizer (FC = 1.6, 6 sgRNAs/Gene)',
+      titleZh: '全基因组耐药合成致死 CRISPR 协同筛选 — 温和增敏靶点（FC = 1.6, 6 条 sgRNA/基因, 800× 覆盖）',
+      params: { screenModality: 'bulk_crispr_screen', foldChange: 1.6, guidesPerGene: 6, guideEfficacy: 0.8, cellRepresentation: 800, readsPerGuide: 500, cvGuideOverdisp: 0.28, withinGeneRho: 0.12, libraryGenes: 19000, expectedHitGenes: 300, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: 'Focused Kinome / Epigenetic Sub-Library Primary Organoid CRISPRi Screen (600 Genes, Tight Bottleneck 200×)',
+      titleZh: '激酶/表观调控聚焦子文库原代类器官 CRISPRi 筛选（600 基因, 受限细胞覆盖 200×, CV = 0.45）',
+      params: { screenModality: 'bulk_crispr_screen', foldChange: 2.0, guidesPerGene: 5, guideEfficacy: 0.75, cellRepresentation: 200, readsPerGuide: 400, cvGuideOverdisp: 0.45, withinGeneRho: 0.2, libraryGenes: 600, expectedHitGenes: 40, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: 'Single-Cell Perturb-Seq Transcription-Factor Sub-Library (200 Genes × 3 sgRNAs, MOI = 0.30, FC = 1.5)',
+      titleZh: '单细胞 Perturb-Seq 转录因子调控网络筛选（200 靶基因 × 3 sgRNA, MOI = 0.30, 下游 FC = 1.5）',
+      params: { screenModality: 'perturb_seq_sc', foldChange: 1.5, guidesPerGene: 3, guideEfficacy: 0.8, meanUmiPerCell: 1.5, cvGuideOverdisp: 0.8, ntcControlCells: 1000, lentiviralMoi: 0.3, libraryGenes: 200, expectedHitGenes: 30, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: 'Single-Cell Perturb-Seq Enhancer CRISPRi Screen — Low-Abundance Readout Gene (μ = 0.5 UMI/Cell, FC = 1.6)',
+      titleZh: '单细胞非编码增强子 CRISPRi Perturb-Seq — 低丰度靶基因读出（μ = 0.5 UMI/cell, FC = 1.6）',
+      params: { screenModality: 'perturb_seq_sc', foldChange: 1.6, guidesPerGene: 4, guideEfficacy: 0.75, meanUmiPerCell: 0.5, cvGuideOverdisp: 0.9, ntcControlCells: 1500, lentiviralMoi: 0.25, libraryGenes: 150, expectedHitGenes: 20, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: 'Large-Scale 1,000-Gene Perturb-Seq Atlas Screen (2 Compact Dual-Guides/Gene, MOI = 0.30, FC = 1.75)',
+      titleZh: '千基因大规模单细胞 Perturb-Seq 图谱筛选（1,000 基因 × 2 sgRNA, MOI = 0.30, FC = 1.75）',
+      params: { screenModality: 'perturb_seq_sc', foldChange: 1.75, guidesPerGene: 2, guideEfficacy: 0.85, meanUmiPerCell: 2.0, cvGuideOverdisp: 0.75, ntcControlCells: 2000, lentiviralMoi: 0.3, libraryGenes: 1000, expectedHitGenes: 100, alpha: 0.05, power: 0.8 },
+    },
+  ] as OmicsPresetSpec[]) {
+    add({
+      procedureId: 'crispr-pooled-screen-power',
+      hypothesisType: 'inequality',
+      titleEn: preset.titleEn,
+      titleZh: preset.titleZh,
+      presetParams: preset.params,
+    });
+  }
+
+  // --- v0.3.0 Expansion: 10 Modern Clinical, Oncology, Non-PH Survival, Causal & MRMC Engines (54 presets) ---
+  // 2a. Multivariable Clinical Prediction & AI Model Sample Size (Riley pmsampsize & pmvalsampsize, 6 presets)
+  for (const preset of [
+    {
+      titleEn: 'TRIPOD+AI Binary Logistic Risk Model Development — Conservative Signal (P = 12, φ = 25%, R²_CS = 0.10, S = 0.90)',
+      titleZh: 'TRIPOD+AI 二分类临床风险预测模型开发 — 保守信噪比（P = 12 参数, 患病率 25%, R²_CS = 0.10, S = 0.90）',
+      params: { modelStage: 'binary_development', candidateParamsP: 12, prevalencePhi: 0.25, r2Anticipated: 0.1, shrinkageTarget: 0.9, confidenceLevel: 0.95 },
+    },
+    {
+      titleEn: 'Riley Binary Clinical Prediction Model — High-Dimensional Biomarker Panel (P = 24, φ = 17.4%, R²_CS = 0.288)',
+      titleZh: 'Riley 二分类多标志物预测模型经典算例（P = 24 参数, 发生率 17.4%, R²_CS = 0.288, pmsampsize 基准）',
+      params: { modelStage: 'binary_development', candidateParamsP: 24, prevalencePhi: 0.174, r2Anticipated: 0.288, shrinkageTarget: 0.9, confidenceLevel: 0.95 },
+    },
+    {
+      titleEn: 'Time-to-Event Cox Prognostic Model Development (P = 30, Rate = 0.065/yr, Mean Follow-Up 2.07 yr, R²_CS = 0.051)',
+      titleZh: '生存时间 Cox 预后风险模型开发（P = 30 参数, 年发生率 0.065, 平均随访 2.07 年, Riley 2020 BMJ 算例）',
+      params: { modelStage: 'survival_development', candidateParamsP: 30, r2Anticipated: 0.051, eventRatePerTime: 0.065, meanFollowUpTime: 2.07, horizonTimepoint: 2.0, shrinkageTarget: 0.9, confidenceLevel: 0.95 },
+    },
+    {
+      titleEn: 'Continuous Clinical Biomarker Prediction Model Development (P = 25, R² = 0.20, Mean = 1.9, SD = 0.6, Riley 2019)',
+      titleZh: '连续结局多变量预测模型开发（P = 25 参数, 预期 R² = 0.20, 均值 1.9, SD = 0.6, Riley 2019 肺功能算例）',
+      params: { modelStage: 'continuous_development', candidateParamsP: 25, r2Anticipated: 0.2, outcomeMeanIntercept: 1.9, outcomeSdY: 0.6, shrinkageTarget: 0.9, confidenceLevel: 0.95 },
+    },
+    {
+      titleEn: 'External Validation of Clinical AI Binary Risk Model — Moderate Prevalence (φ = 25%, C = 0.78, Slope CI Width ≤ 0.20)',
+      titleZh: '医疗 AI 二分类风险模型独立外部验证队列 — 常规发生率（φ = 25%, C = 0.78, 校准斜率 CI 宽 ≤ 0.20）',
+      params: { modelStage: 'binary_external_validation', prevalencePhi: 0.25, anticipatedCStat: 0.78, targetSlopeCiWidth: 0.2, targetCStatCiWidth: 0.1, confidenceLevel: 0.95 },
+    },
+    {
+      titleEn: 'External Validation of Rare-Outcome Clinical Deterioration AI Model (φ = 8%, C = 0.82, pmvalsampsize)',
+      titleZh: '低发生率重症恶化预警 AI 模型独立外部验证队列（发生率 φ = 8%, 预期 C = 0.82, pmvalsampsize）',
+      params: { modelStage: 'binary_external_validation', prevalencePhi: 0.08, anticipatedCStat: 0.82, targetSlopeCiWidth: 0.2, targetCStatCiWidth: 0.1, confidenceLevel: 0.95 },
+    },
+  ] as OmicsPresetSpec[]) {
+    add({
+      procedureId: 'prediction-model-riley',
+      hypothesisType: 'estimation',
+      titleEn: preset.titleEn,
+      titleZh: preset.titleZh,
+      presetParams: preset.params,
+    });
+  }
+
+  // 2b. Simon's Two-Stage Phase II Single-Arm Design (6 presets)
+  for (const preset of [
+    {
+      titleEn: "Simon's Optimal Two-Stage Phase II Trial (p₀ = 10% vs p₁ = 30%, One-Sided α = 0.05, Power = 80%)",
+      titleZh: 'Simon Optimal 最优两阶段 II 期肿瘤单臂试验（p₀ = 10% vs p₁ = 30%, α = 0.05, 把握度 80%）',
+      params: { designCriterion: 'optimal', p0Unacceptable: 0.1, p1Desirable: 0.3, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: "Simon's Minimax Two-Stage Phase II Trial (p₀ = 10% vs p₁ = 30%, One-Sided α = 0.05, Power = 80%)",
+      titleZh: 'Simon Minimax 极小化最大样本两阶段 II 期试验（p₀ = 10% vs p₁ = 30%, α = 0.05, 把握度 80%）',
+      params: { designCriterion: 'minimax', p0Unacceptable: 0.1, p1Desirable: 0.3, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: "Simon's Optimal Two-Stage Combination Immunotherapy Trial (p₀ = 20% vs p₁ = 40%, α = 0.05, Power = 80%)",
+      titleZh: 'Simon Optimal 联合免疫治疗 II 期单臂试验（p₀ = 20% vs p₁ = 40%, α = 0.05, 把握度 80%）',
+      params: { designCriterion: 'optimal', p0Unacceptable: 0.2, p1Desirable: 0.4, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: "Simon's Optimal High-Power Confirmatory Phase II Trial (p₀ = 20% vs p₁ = 40%, α = 0.05, Power = 90%)",
+      titleZh: 'Simon Optimal 高把握度关键性 II 期单臂试验（p₀ = 20% vs p₁ = 40%, α = 0.05, 把握度 90%）',
+      params: { designCriterion: 'optimal', p0Unacceptable: 0.2, p1Desirable: 0.4, alpha: 0.05, power: 0.9 },
+    },
+    {
+      titleEn: "Simon's Optimal Refractory Salvage Oncology Trial (p₀ = 5% vs p₁ = 25%, α = 0.05, Power = 80%)",
+      titleZh: 'Simon Optimal 末线难治性肿瘤探索性两阶段试验（p₀ = 5% vs p₁ = 25%, α = 0.05, 把握度 80%）',
+      params: { designCriterion: 'optimal', p0Unacceptable: 0.05, p1Desirable: 0.25, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: 'Jung (2004) Admissible Balanced Two-Stage Phase II Design (p₀ = 15% vs p₁ = 35%, α = 0.05, Power = 85%)',
+      titleZh: 'Jung (2004) Admissible 容许均衡折衷两阶段 II 期设计（p₀ = 15% vs p₁ = 35%, α = 0.05, 把握度 85%）',
+      params: { designCriterion: 'admissible', p0Unacceptable: 0.15, p1Desirable: 0.35, alpha: 0.05, power: 0.85 },
+    },
+  ] as OmicsPresetSpec[]) {
+    add({
+      procedureId: 'simon-two-stage-phase2',
+      hypothesisType: 'superiority',
+      titleEn: preset.titleEn,
+      titleZh: preset.titleZh,
+      presetParams: preset.params,
+    });
+  }
+
+  // 2c. Ordered Categorical Proportional-Odds Logistic Model (Whitehead 1993, 5 presets)
+  for (const preset of [
+    {
+      titleEn: 'Acute Ischemic Stroke 90-Day Modified Rankin Scale (mRS) Proportional-Odds Shift Trial (Common OR = 1.60)',
+      titleZh: '急性缺血性卒中 90 天改良 Rankin 量表（mRS 6 级）比例优势偏移试验（共同 OR = 1.60）',
+      hyp: 'inequality' as const,
+      params: { hypothesis: 'inequality', ordinalProfile: 'mrs_stroke_6cat', commonOddsRatio: 1.6, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: 'Respiratory / Infectious Disease 5-Category WHO Ordinal Scale RCT (Common OR = 1.50, Power = 90%)',
+      titleZh: '呼吸/感染性疾病 WHO 5 级临床转归有序量表随机对照试验（共同 OR = 1.50, 把握度 90%）',
+      hyp: 'inequality' as const,
+      params: { hypothesis: 'inequality', ordinalProfile: 'who_clinical_5cat', commonOddsRatio: 1.5, alpha: 0.05, power: 0.9 },
+    },
+    {
+      titleEn: 'Whitehead (1993) 4-Category Skewed Pain / Symptom Severity Ordinal Trial (Common OR = 2.00)',
+      titleZh: 'Whitehead (1993) 4 级偏态症状严重度有序多分类试验（共同 OR = 2.00）',
+      hyp: 'inequality' as const,
+      params: { hypothesis: 'inequality', ordinalProfile: 'whitehead_4cat', commonOddsRatio: 2.0, alpha: 0.05, power: 0.9 },
+    },
+    {
+      titleEn: 'Stroke Thrombolysis / Thrombectomy mRS Ordinal Non-Inferiority Trial (True OR = 1.0, Margin OR_NI = 0.75)',
+      titleZh: '脑卒中溶栓/取栓 mRS 有序量表非劣效随机试验（等疗效 OR = 1.0, 非劣效界值 OR_NI = 0.75, α = 0.025）',
+      hyp: 'non_inferiority' as const,
+      params: { hypothesis: 'non_inferiority', ordinalProfile: 'mrs_stroke_6cat', commonOddsRatio: 1.0, niMarginOr: 0.75, alpha: 0.025, power: 0.8 },
+    },
+    {
+      titleEn: '7-Point Likert Functional Recovery Scale Non-Inferiority Trial (True OR = 1.05, Margin OR_NI = 0.80)',
+      titleZh: '7 级 Likert 功能康复有序量表非劣效试验（预期 OR = 1.05, 非劣效界值 OR_NI = 0.80, α = 0.025）',
+      hyp: 'non_inferiority' as const,
+      params: { hypothesis: 'non_inferiority', ordinalProfile: 'uniform_k_cat', numCategoriesK: 7, commonOddsRatio: 1.05, niMarginOr: 0.8, alpha: 0.025, power: 0.8 },
+    },
+  ] as Array<OmicsPresetSpec & { hyp: DesignPresetEntry['hypothesisType'] }>) {
+    add({
+      procedureId: 'ordinal-proportional-odds',
+      hypothesisType: preset.hyp,
+      titleEn: preset.titleEn,
+      titleZh: preset.titleZh,
+      presetParams: preset.params,
+    });
+  }
+
+  // 2d. Competing Risks Fine-Gray Subdistribution Hazard Model (5 presets)
+  for (const preset of [
+    {
+      titleEn: 'Hematopoietic Stem-Cell Transplant Relapse vs. Transplant Mortality Fine-Gray Trial (CIF₁ = 30%, sHR = 0.65)',
+      titleZh: '造血干细胞移植复发 vs 移植相关死亡竞争风险 Fine-Gray 试验（复发 CIF₁ = 30%, sHR = 0.65）',
+      params: { subdistHazardRatio: 0.65, cif1Control: 0.3, cif2Competing: 0.2, adminCensoringLoss: 0, r2Covariates: 0, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: 'Chronic Kidney Disease Progression to ESKD with Competing Death (CIF₁ = 22%, Competing CIF₂ = 28%, sHR = 0.70)',
+      titleZh: '慢性肾脏病进展至终末期肾病（伴死亡竞争风险）Fine-Gray 试验（CIF₁ = 22%, CIF₂ = 28%, sHR = 0.70）',
+      params: { subdistHazardRatio: 0.7, cif1Control: 0.22, cif2Competing: 0.28, adminCensoringLoss: 0.1, r2Covariates: 0, alpha: 0.05, power: 0.85 },
+    },
+    {
+      titleEn: 'Cardio-Oncology Cardiovascular Death vs. Cancer Mortality Observational Fine-Gray Cohort (R²_cov = 0.20, sHR = 1.45)',
+      titleZh: '肿瘤心脏病学心血管死亡竞争风险观察性队列（协变量共线性 R² = 0.20, 风险暴露 sHR = 1.45）',
+      params: { subdistHazardRatio: 1.45, cif1Control: 0.15, cif2Competing: 0.35, adminCensoringLoss: 0.1, r2Covariates: 0.2, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: 'Geriatric Hip-Fracture Second Fracture Trial with High Competing Mortality (CIF₁ = 18%, CIF₂ = 32%, sHR = 0.60)',
+      titleZh: '高龄髋部骨折再骨折预防试验（高全因死亡竞争风险 CIF₂ = 32%, CIF₁ = 18%, sHR = 0.60）',
+      params: { subdistHazardRatio: 0.6, cif1Control: 0.18, cif2Competing: 0.32, adminCensoringLoss: 0.05, r2Covariates: 0, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: 'Latouche et al. (2004) Classic Balanced Competing-Risks Benchmark Design (CIF₁ = 30%, sHR = 0.50, Power = 80%)',
+      titleZh: 'Latouche et al. (2004) 竞争风险比例亚分布风险经典基准设计（CIF₁ = 30%, sHR = 0.50, 把握度 80%）',
+      params: { subdistHazardRatio: 0.5, cif1Control: 0.3, cif2Competing: 0.25, adminCensoringLoss: 0, r2Covariates: 0, alpha: 0.05, power: 0.8 },
+    },
+  ] as OmicsPresetSpec[]) {
+    add({
+      procedureId: 'competing-risks-fine-gray',
+      hypothesisType: 'inequality',
+      titleEn: preset.titleEn,
+      titleZh: preset.titleZh,
+      presetParams: preset.params,
+    });
+  }
+
+  // 2e. Restricted Mean Survival Time (RMST) under Non-Proportional Hazards (6 presets)
+  for (const preset of [
+    {
+      titleEn: 'Immuno-Oncology Delayed-Separation RMST Trial (3-Month Delay, Post-Delay HR = 0.60, τ = 24m)',
+      titleZh: '肿瘤免疫治疗 3 个月延迟分离 RMST 优效试验（t_delay = 3 月, HR_post = 0.60, 评估窗 τ = 24 月）',
+      hyp: 'inequality' as const,
+      params: { hypothesis: 'inequality', controlMedianSurv: 12, delayTimeMonths: 3, postDelayHr: 0.6, tauHorizon: 24, accrualDuration: 18, followUpAfterAccrual: 18, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: 'Checkpoint Inhibitor 6-Month Late-Separation Phase III RMST Design (t_delay = 6m, HR_post = 0.55, τ = 36m)',
+      titleZh: '免疫检查点抑制剂 6 个月长延迟分离 III 期 RMST 设计（t_delay = 6 月, HR_post = 0.55, τ = 36 月）',
+      hyp: 'inequality' as const,
+      params: { hypothesis: 'inequality', controlMedianSurv: 14, delayTimeMonths: 6, postDelayHr: 0.55, tauHorizon: 36, accrualDuration: 24, followUpAfterAccrual: 24, alpha: 0.05, power: 0.9 },
+    },
+    {
+      titleEn: 'Proportional-Hazards Zero-Delay RMST Benchmark Design (t_delay = 0m, HR = 0.65, τ = 24m, Uncensored Follow-Up)',
+      titleZh: '无延迟比例风险 RMST 基准设计（t_delay = 0, HR = 0.65, 评估窗 τ = 24 月, 全员随访满 τ）',
+      hyp: 'inequality' as const,
+      params: { hypothesis: 'inequality', controlMedianSurv: 12, delayTimeMonths: 0, postDelayHr: 0.65, tauHorizon: 24, accrualDuration: 0, followUpAfterAccrual: 24, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: 'Aggressive Metastatic Pancreatic/GBM Short-Horizon RMST Trial (m₀ = 8m, Delay = 2m, HR_post = 0.62, τ = 18m)',
+      titleZh: '晚期胰腺癌/胶质母细胞瘤短窗口 RMST 试验（m₀ = 8 月, 延迟 2 月, HR_post = 0.62, τ = 18 月）',
+      hyp: 'inequality' as const,
+      params: { hypothesis: 'inequality', controlMedianSurv: 8, delayTimeMonths: 2, postDelayHr: 0.62, tauHorizon: 18, accrualDuration: 15, followUpAfterAccrual: 12, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: 'Oncology De-Escalation RMST Non-Inferiority Trial (Equal Survival HR = 1.0, Margin -1.5 Months over τ = 24m)',
+      titleZh: '肿瘤降阶梯治疗 RMST 非劣效试验（等生存 HR = 1.0, 24 个月窗内非劣效界值 -1.5 个月, α = 0.025）',
+      hyp: 'non_inferiority' as const,
+      params: { hypothesis: 'non_inferiority', controlMedianSurv: 15, delayTimeMonths: 0, postDelayHr: 1.0, tauHorizon: 24, accrualDuration: 18, followUpAfterAccrual: 18, niMarginMonths: 1.5, alpha: 0.025, power: 0.8 },
+    },
+    {
+      titleEn: 'Cardiovascular MACE-Free Survival 36-Month RMST Non-Inferiority Trial (Margin -1.0 Month over τ = 36m)',
+      titleZh: '心血管无 MACE 生存 36 个月时间窗 RMST 非劣效试验（非劣效界值 -1.0 个月, α = 0.025）',
+      hyp: 'non_inferiority' as const,
+      params: { hypothesis: 'non_inferiority', controlMedianSurv: 30, delayTimeMonths: 0, postDelayHr: 0.95, tauHorizon: 36, accrualDuration: 24, followUpAfterAccrual: 24, niMarginMonths: 1.0, alpha: 0.025, power: 0.85 },
+    },
+  ] as Array<OmicsPresetSpec & { hyp: DesignPresetEntry['hypothesisType'] }>) {
+    add({
+      procedureId: 'rmst-nonph-survival',
+      hypothesisType: preset.hyp,
+      titleEn: preset.titleEn,
+      titleZh: preset.titleZh,
+      presetParams: preset.params,
+    });
+  }
+
+  // 2f. Proportional-Hazards Mixture Cure-Rate Survival Model (NPHMC, 5 presets)
+  for (const preset of [
+    {
+      titleEn: 'CAR-T / Cell Therapy Curative Survival Trial — Both Cure & Latency Gain (π₀ = 25% → π₁ = 42%, HR_u = 0.80)',
+      titleZh: 'CAR-T 细胞疗法混合治愈生存试验 — 长期治愈率与潜伏期双重获益（π₀ = 25% → π₁ = 42%, HR_u = 0.80）',
+      params: { ctrlCureRatePi0: 0.25, treatCureRatePi1: 0.42, uncuredHazardRatio: 0.8, uncuredMedianMonths: 10, accrualDuration: 24, followUpAfterAccrual: 36, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: 'Adjuvant Melanoma / NSCLC Immunotherapy Cure-Fraction Only Trial (π₀ = 35% → π₁ = 50%, Uncured HR_u = 1.0)',
+      titleZh: '黑色素瘤/肺癌术后辅助免疫治疗纯治愈率提升试验（π₀ = 35% → π₁ = 50%, 未治愈 HR_u = 1.0）',
+      params: { ctrlCureRatePi0: 0.35, treatCureRatePi1: 0.5, uncuredHazardRatio: 1.0, uncuredMedianMonths: 14, accrualDuration: 24, followUpAfterAccrual: 48, alpha: 0.05, power: 0.85 },
+    },
+    {
+      titleEn: 'Pediatric Acute Lymphoblastic Leukemia High-Cure Consolidation Trial (π₀ = 70% → π₁ = 82%, HR_u = 0.85)',
+      titleZh: '儿童急性淋巴细胞白血病高治愈巩固治疗试验（长期治愈率 70% → 82%, HR_u = 0.85）',
+      params: { ctrlCureRatePi0: 0.7, treatCureRatePi1: 0.82, uncuredHazardRatio: 0.85, uncuredMedianMonths: 12, accrualDuration: 36, followUpAfterAccrual: 36, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: 'Locally Advanced Chemoradiotherapy Mixture Cure Trial — Latency Delay Only (π₀ = π₁ = 30%, HR_u = 0.65)',
+      titleZh: '局晚期同步放化疗混合治愈试验 — 治愈率不变仅延缓复发（π₀ = π₁ = 30%, 未治愈 HR_u = 0.65）',
+      params: { ctrlCureRatePi0: 0.3, treatCureRatePi1: 0.3, uncuredHazardRatio: 0.65, uncuredMedianMonths: 12, accrualDuration: 24, followUpAfterAccrual: 36, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: 'Relapsed Lymphoma Bispecific Antibody Curative Trial (π₀ = 15% → π₁ = 32%, HR_u = 0.75, Power = 90%)',
+      titleZh: '复发难治淋巴瘤双特异性抗体治愈平台试验（治愈率 15% → 32%, HR_u = 0.75, 把握度 90%）',
+      params: { ctrlCureRatePi0: 0.15, treatCureRatePi1: 0.32, uncuredHazardRatio: 0.75, uncuredMedianMonths: 8, accrualDuration: 24, followUpAfterAccrual: 30, alpha: 0.05, power: 0.9 },
+    },
+  ] as OmicsPresetSpec[]) {
+    add({
+      procedureId: 'mixture-cure-survival',
+      hypothesisType: 'inequality',
+      titleEn: preset.titleEn,
+      titleZh: preset.titleZh,
+      presetParams: preset.params,
+    });
+  }
+
+  // 2g. Matched 1:M Case-Control Study (Dupont 1988, 5 presets)
+  for (const preset of [
+    {
+      titleEn: '1:1 Individually Matched Case-Control Study — Dupont (1988) Benchmark (p₀ = 60%, OR = 3.0, φ = 0.20)',
+      titleZh: '1:1 个体匹配病例对照研究 — Dupont (1988) 经典基准（对照暴露率 60%, OR = 3.0, 相关 φ = 0.20）',
+      params: { oddsRatio: 3.0, p0ControlExposure: 0.6, phiCorrelation: 0.2, controlsPerCaseM: 1, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: '1:3 Matched Case-Control Study — Rare Disease Efficiency Boost (p₀ = 60%, OR = 3.0, φ = 0.20, M = 3)',
+      titleZh: '1:3 个体匹配罕见病病例对照研究（对照暴露率 60%, OR = 3.0, 相关 φ = 0.20, M = 3）',
+      params: { oddsRatio: 3.0, p0ControlExposure: 0.6, phiCorrelation: 0.2, controlsPerCaseM: 3, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: '1:2 Nested Biobank Case-Control Biomarker Study (p₀ = 25%, OR = 2.0, Moderate Matching Correlation φ = 0.15)',
+      titleZh: '1:2 生物样本库队列嵌套病例对照标志物研究（p₀ = 25%, OR = 2.0, 匹配相关 φ = 0.15）',
+      params: { oddsRatio: 2.0, p0ControlExposure: 0.25, phiCorrelation: 0.15, controlsPerCaseM: 2, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: '1:4 Environmental Epidemiology Matched Case-Control — Low Exposure Prevalence (p₀ = 10%, OR = 2.2, φ = 0.25)',
+      titleZh: '1:4 环境流行病学匹配病例对照 — 低暴露率与居住地强相关（p₀ = 10%, OR = 2.2, φ = 0.25）',
+      params: { oddsRatio: 2.2, p0ControlExposure: 0.1, phiCorrelation: 0.25, controlsPerCaseM: 4, alpha: 0.05, power: 0.85 },
+    },
+    {
+      titleEn: '1:1 Sibling / Neighborhood Matched Case-Control — Strong Shared Exposure (p₀ = 35%, OR = 2.5, φ = 0.40)',
+      titleZh: '1:1 同胞/同社区匹配病例对照 — 高共享暴露相关性（p₀ = 35%, OR = 2.5, φ = 0.40）',
+      params: { oddsRatio: 2.5, p0ControlExposure: 0.35, phiCorrelation: 0.4, controlsPerCaseM: 1, alpha: 0.05, power: 0.8 },
+    },
+  ] as OmicsPresetSpec[]) {
+    add({
+      procedureId: 'matched-case-control-dupont',
+      hypothesisType: 'inequality',
+      titleEn: preset.titleEn,
+      titleZh: preset.titleZh,
+      presetParams: preset.params,
+    });
+  }
+
+  // 2h. Observational Propensity-Score Weighting & Target Trial Emulation (6 presets)
+  for (const preset of [
+    {
+      titleEn: 'EHR Target Trial Emulation — IPTW-ATE under Moderate Confounding (π_trt = 30%, C_PS = 0.75, d = 0.25)',
+      titleZh: '电子病历目标试验模拟（TTE）— 中度混杂 IPTW-ATE 加权（暴露率 30%, C_PS = 0.75, d = 0.25）',
+      params: { weightEstimand: 'iptw_ate', standardizedDiffD: 0.25, treatmentPrevalence: 0.3, psCStatistic: 0.75, outcomeR2Prog: 0, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: 'EHR Target Trial Emulation — Overlap Weights (ATO) under Strong Confounding (π_trt = 20%, C_PS = 0.85, d = 0.25)',
+      titleZh: '强适应证混杂真实世界队列 — 最小方差重叠权重 Overlap Weights（暴露率 20%, C_PS = 0.85, d = 0.25）',
+      params: { weightEstimand: 'overlap_ato', standardizedDiffD: 0.25, treatmentPrevalence: 0.2, psCStatistic: 0.85, outcomeR2Prog: 0, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: 'IPTW-ATE under Strong Confounding — Illustrating Extreme-Weight Variance Inflation (π_trt = 20%, C_PS = 0.85, d = 0.25)',
+      titleZh: '强混杂下传统 IPTW-ATE 方差膨胀评估（暴露率 20%, C_PS = 0.85, d = 0.25, 对比重叠权重）',
+      params: { weightEstimand: 'iptw_ate', standardizedDiffD: 0.25, treatmentPrevalence: 0.2, psCStatistic: 0.85, outcomeR2Prog: 0, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: 'Post-Marketing Registry IPTW-ATT on Treated Patients (Newly Launched Drug π_trt = 15%, C_PS = 0.72, d = 0.30)',
+      titleZh: '新药上市后登记队列处理组平均效应 IPTW-ATT（初期处方占比 15%, C_PS = 0.72, d = 0.30）',
+      params: { weightEstimand: 'iptw_att', standardizedDiffD: 0.3, treatmentPrevalence: 0.15, psCStatistic: 0.72, outcomeR2Prog: 0, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: 'Doubly-Robust AIPW Observational Cohort with Prognostic Covariate Adjustment (C_PS = 0.75, R²_Y = 0.25, d = 0.20)',
+      titleZh: '双重稳健（AIPW）观察性比较效果研究（倾向评分 C_PS = 0.75, 结局协变量解释度 R²_Y = 0.25, d = 0.20）',
+      params: { weightEstimand: 'overlap_ato', standardizedDiffD: 0.2, treatmentPrevalence: 0.35, psCStatistic: 0.75, outcomeR2Prog: 0.25, alpha: 0.05, power: 0.85 },
+    },
+    {
+      titleEn: 'Propensity-Score Matching Weights (ATM) Smooth 1:1 Caliper Design (π_trt = 25%, C_PS = 0.78, d = 0.30)',
+      titleZh: '倾向性评分匹配权重（ATM）等效 1:1 卡钳匹配设计（暴露率 25%, C_PS = 0.78, d = 0.30）',
+      params: { weightEstimand: 'matching_atm', standardizedDiffD: 0.3, treatmentPrevalence: 0.25, psCStatistic: 0.78, outcomeR2Prog: 0, alpha: 0.05, power: 0.8 },
+    },
+  ] as OmicsPresetSpec[]) {
+    add({
+      procedureId: 'propensity-score-iptw-power',
+      hypothesisType: 'inequality',
+      titleEn: preset.titleEn,
+      titleZh: preset.titleZh,
+      presetParams: preset.params,
+    });
+  }
+
+  // 2i. Two-Stage SMART & Digital Health Micro-Randomized Trial (MRT, 5 presets)
+  for (const preset of [
+    {
+      titleEn: 'Two-Stage Behavioral/Oncology SMART Comparing Embedded DTRs (Stage-1 Response γ = 50%, d = 0.45)',
+      titleZh: '两阶段 SMART 序贯多阶段适应性随机试验 — 内嵌动态治疗策略对比（一阶段应答率 50%, d = 0.45）',
+      params: { adaptiveTrialType: 'smart_two_stage_dtr', standardizedEffectD: 0.45, stage1ResponseRate1: 0.5, stage1ResponseRate2: 0.5, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: 'Psychiatry / Addiction Refractory SMART Trial — Low Initial Response (γ₁ = 30%, γ₂ = 35%, d = 0.40)',
+      titleZh: '精神/成瘾医学低初期应答两阶段 SMART 试验（γ₁ = 30%, γ₂ = 35%, 动态策略效应 d = 0.40）',
+      params: { adaptiveTrialType: 'smart_two_stage_dtr', standardizedEffectD: 0.4, stage1ResponseRate1: 0.3, stage1ResponseRate2: 0.35, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: 'HeartSteps Wearable Activity Micro-Randomized Trial (T = 210 Prompts, Availability 75%, p = 0.40, d_prox = 0.08)',
+      titleZh: 'HeartSteps 可穿戴运动微随机试验 MRT（T = 210 决策点, 可用率 75%, 推送率 0.40, 近端效应 d = 0.08）',
+      params: { adaptiveTrialType: 'mrt_proximal_excursion', standardizedEffectD: 0.08, decisionPointsT: 210, availabilityTau: 0.75, randomizationProbP: 0.4, trendDegreesQ: 1, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: '30-Day Daily Smartphone Medication-Adherence MRT (T = 30 Days, Availability 90%, p = 0.50, d_prox = 0.15)',
+      titleZh: '30 天每日服药依从性移动医疗微随机试验 MRT（T = 30 天, 可用率 90%, 推送率 0.50, d_prox = 0.15）',
+      params: { adaptiveTrialType: 'mrt_proximal_excursion', standardizedEffectD: 0.15, decisionPointsT: 30, availabilityTau: 0.9, randomizationProbP: 0.5, trendDegreesQ: 1, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: 'Digital Mental-Health JITAI MRT Testing Linear Habituation Time Trend (T = 180, q = 2 df, d_prox = 0.09)',
+      titleZh: '数字心理健康 JITAI 微随机试验（含随时间习惯化衰减斜率 2 自由度 F 检验, T = 180, d = 0.09）',
+      params: { adaptiveTrialType: 'mrt_proximal_excursion', standardizedEffectD: 0.09, decisionPointsT: 180, availabilityTau: 0.7, randomizationProbP: 0.4, trendDegreesQ: 2, alpha: 0.05, power: 0.8 },
+    },
+  ] as OmicsPresetSpec[]) {
+    add({
+      procedureId: 'smart-mrt-adaptive-design',
+      hypothesisType: 'inequality',
+      titleEn: preset.titleEn,
+      titleZh: preset.titleZh,
+      presetParams: preset.params,
+    });
+  }
+
+  // 2j. Lin's Concordance Correlation (CCC) & Multi-Reader Multi-Case (MRMC) Diagnostic ROC (5 presets)
+  for (const preset of [
+    {
+      titleEn: "Lin's Concordance Correlation (CCC) Clinical Assay Bridging Validation (ρ_c0 = 0.90 vs ρ_c1 = 0.95, One-Sided α = 0.025)",
+      titleZh: 'Lin 一致性相关系数（CCC）临床定量试剂盒方法学比对验证（基准 0.90 vs 预期 0.95, 单侧 α = 0.025）',
+      hyp: 'superiority' as const,
+      params: { studyModality: 'lin_ccc_assay', nullBenchmark0: 0.9, expectedMetric1: 0.95, locationShiftU: 0.1, scaleShiftV: 1.05, alpha: 0.025, power: 0.8 },
+    },
+    {
+      titleEn: "Lin's CCC Digital Pathology / Omics Platform Reproducibility (ρ_c0 = 0.85 vs ρ_c1 = 0.92, Zero Location Bias)",
+      titleZh: 'Lin 一致性相关系数（CCC）数字病理 / 组学平台重现性核验（基准 0.85 vs 预期 0.92, α = 0.05）',
+      hyp: 'superiority' as const,
+      params: { studyModality: 'lin_ccc_assay', nullBenchmark0: 0.85, expectedMetric1: 0.92, locationShiftU: 0, scaleShiftV: 1.0, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: 'Pivotal Multi-Reader Multi-Case (MRMC) Radiology AI ROC Study (J = 12 Readers, AUC 0.78 → 0.84, 1:1 Cases)',
+      titleZh: '关键性多阅片者多病例（MRMC）放射影像 AI 辅助阅片 ROC 研究（12 名医师, AUC 0.78 → 0.84, 1:1 配比）',
+      hyp: 'inequality' as const,
+      params: { studyModality: 'mrmc_obuchowski_roc', nullBenchmark0: 0.78, expectedMetric1: 0.84, numReadersJ: 12, ctrlToCaseRatioK: 1, readerModalityVar: 0.0002, corrR1SameReader: 0.47, corrR2DiffReaderSameMod: 0.03, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: 'Breast / Chest Screening MRMC Reader Study — Enriched 2:1 Controls (J = 16 Readers, AUC 0.80 → 0.85)',
+      titleZh: '乳腺/胸部影像筛查 MRMC 多阅片者研究 — 2:1 阴阳性富集病例集（16 名医师, AUC 0.80 → 0.85）',
+      hyp: 'inequality' as const,
+      params: { studyModality: 'mrmc_obuchowski_roc', nullBenchmark0: 0.8, expectedMetric1: 0.85, numReadersJ: 16, ctrlToCaseRatioK: 2, readerModalityVar: 0.0003, corrR1SameReader: 0.47, corrR2DiffReaderSameMod: 0.03, alpha: 0.05, power: 0.8 },
+    },
+    {
+      titleEn: 'Exploratory Multi-Reader Pathology AI Study (J = 6 Pathologists, Large ΔAUC 0.75 → 0.85, Obuchowski-Rockette)',
+      titleZh: '探索性多病理医师 AI 辅助诊断 MRMC ROC 研究（6 名病理医师, ΔAUC: 0.75 → 0.85）',
+      hyp: 'inequality' as const,
+      params: { studyModality: 'mrmc_obuchowski_roc', nullBenchmark0: 0.75, expectedMetric1: 0.85, numReadersJ: 6, ctrlToCaseRatioK: 1, readerModalityVar: 0.0002, corrR1SameReader: 0.5, corrR2DiffReaderSameMod: 0.02, alpha: 0.05, power: 0.8 },
+    },
+  ] as Array<OmicsPresetSpec & { hyp: DesignPresetEntry['hypothesisType'] }>) {
+    add({
+      procedureId: 'ccc-and-mrmc-diagnostic',
+      hypothesisType: preset.hyp,
+      titleEn: preset.titleEn,
+      titleZh: preset.titleZh,
+      presetParams: preset.params,
+    });
+  }
+
+  // --- v0.3.0 Expansion: 10 High-Value Presets on Existing Omics & Clinical Engines ---
+  add({
+    procedureId: 'gwas-association-power',
+    hypothesisType: 'inequality',
+    titleEn: 'Proteome-Wide Olink / SomaScan trans-pQTL Mapping (3,000 Proteins Bonferroni α = 1.5×10⁻¹¹, h² = 1.5%)',
+    titleZh: '全蛋白组 Olink / SomaScan 反式 trans-pQTL 关联定位（3,000 蛋白多重校正 α = 1.5×10⁻¹¹, h² = 1.5%）',
+    presetParams: { traitMode: 'quantitative_qtl', snpHeritabilityH2: 0.015, ldR2: 0.95, alpha: 1.5e-11, power: 0.8 },
+  });
+  add({
+    procedureId: 'gwas-association-power',
+    hypothesisType: 'inequality',
+    titleEn: 'Biobank Phenome-Wide Association Scan (PheWAS across 1,500 ICD Traits, α = 3.3×10⁻¹¹, RAF = 0.20, GRR = 1.30)',
+    titleZh: '生物样本库全表型组关联扫描 PheWAS（1,500 个疾病表型 α = 3.3×10⁻¹¹, RAF = 0.20, GRR = 1.30）',
+    presetParams: { traitMode: 'case_control_trend', riskAlleleFreqPa: 0.2, prevalencePd: 0.04, geneticModel: 'multiplicative', rrAa: 1.3, alpha: 3.3e-11, allocationRatio: 3, power: 0.8 },
+  });
+  add({
+    procedureId: 'gwas-association-power',
+    hypothesisType: 'inequality',
+    titleEn: 'Single-Cell Context-Specific cis-eQTL Cohort (Strong Cell-State Locus h² = 8%, α = 5×10⁻⁶)',
+    titleZh: '单细胞细胞状态特异顺式 cis-eQTL 队列（强细胞亚群效应 h² = 8%, α = 5×10⁻⁶）',
+    presetParams: { traitMode: 'quantitative_qtl', snpHeritabilityH2: 0.08, ldR2: 0.95, alpha: 5e-6, power: 0.8 },
+  });
+  add({
+    procedureId: 'two-poisson-rates',
+    hypothesisType: 'superiority',
+    titleEn: 'Phase III Respiratory Vaccine Efficacy Trial — VE > 30% Super-Superiority (True VE = 70%, Incidence 2%/yr)',
+    titleZh: '呼吸道传染病 III 期疫苗保护效力超优效试验（要求 VE 下限 > 30%, 真实 VE = 70%, 年发病率 2%）',
+    presetParams: { hypothesis: 'vaccine_superiority', rate1: 0.006, rate2: 0.02, rrMargin: 0.7, exposureTime: 1, allocationRatio: 1, alpha: 0.025, power: 0.9 },
+  });
+  add({
+    procedureId: 'two-poisson-rates',
+    hypothesisType: 'superiority',
+    titleEn: 'High-Dose vs. Standard Influenza Vaccine Relative VE > 10% Trial (Rate 1.8% vs 2.6%, RR₀ = 0.90)',
+    titleZh: '高剂量对比标准流感疫苗相对保护率超优效试验（要求相对 VE > 10%, 发病率 1.8% vs 2.6%）',
+    presetParams: { hypothesis: 'vaccine_superiority', rate1: 0.018, rate2: 0.026, rrMargin: 0.9, exposureTime: 1, allocationRatio: 1, alpha: 0.025, power: 0.85 },
+  });
+  add({
+    procedureId: 'negative-binomial-rates',
+    hypothesisType: 'inequality',
+    titleEn: 'Heart Failure Recurrent Hospitalizations Trial (Overdispersed NB κ = 1.1, Rate 0.45 → 0.32/yr, Power = 90%)',
+    titleZh: '心力衰竭复发住院事件过离散负二项随机试验（κ = 1.1, 年事件率 0.45 → 0.32, 把握度 90%）',
+    presetParams: { dispersionK: 1.1, rate1: 0.45, rate2: 0.32, followUpTime: 1.5, allocationRatio: 1, alpha: 0.05, power: 0.9 },
+  });
+  add({
+    procedureId: 'negative-binomial-rates',
+    hypothesisType: 'inequality',
+    titleEn: 'Severe Asthma / COPD Annual Exacerbation Biologic Trial (NB κ = 0.65, Rate 1.40 → 0.85/yr)',
+    titleZh: '重度哮喘 / 慢阻肺急性加重单抗负二项试验（离散 κ = 0.65, 年急性加重率 1.40 → 0.85）',
+    presetParams: { dispersionK: 0.65, rate1: 1.4, rate2: 0.85, followUpTime: 1.0, allocationRatio: 1, alpha: 0.05, power: 0.9 },
+  });
+  add({
+    procedureId: 'mams-platform-design',
+    hypothesisType: 'inequality',
+    titleEn: "Biomarker-Guided Oncology Master Protocol Platform (4 Targeted Arms vs Shared Control, 3 Stages, O'Brien-Fleming)",
+    titleZh: "肿瘤主方案伞式/平台试验（4 个靶向治疗臂共享对照, 3 阶段期中淘汰, O'Brien-Fleming 边界）",
+    presetParams: { gArms: 4, jStages: 3, spending: 'obrien_fleming', power: 0.85 },
+  });
+  add({
+    procedureId: 'stepped-wedge-crd',
+    hypothesisType: 'inequality',
+    titleEn: 'Pragmatic ICU Two-Period Cluster-Crossover Analog (S = 2 Rollout Steps, Low ICU ICC = 0.02, m = 40/Period)',
+    titleZh: '重症监护室（ICU）两周期整群交叉实施试验（S = 2 步转换, 低簇内相关 ICC = 0.02, 每期 40 例）',
+    presetParams: { stepsS: 2, icc: 0.02, clusterPeriodSizeM: 40, power: 0.85 },
+  });
+  add({
+    procedureId: 'stepped-wedge-crd',
+    hypothesisType: 'inequality',
+    titleEn: 'Multi-Hospital EHR Sepsis Alert Stepped-Wedge Rollout (S = 8 Steps, ICC = 0.03, m = 50 Admissions/Step)',
+    titleZh: '多中心医院电子病历脓毒症预警阶梯楔形推广试验（S = 8 个转换步, ICC = 0.03, 每期 50 例住院）',
+    presetParams: { stepsS: 8, icc: 0.03, clusterPeriodSizeM: 50, power: 0.9 },
+  });
 
   return entries;
 }

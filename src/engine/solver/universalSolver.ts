@@ -330,8 +330,14 @@ export function executeProcedureGrid(
           dropoutRate
         ),
         achievedPower: evalRes.power,
-        targetPower: Number(params.confidenceLevel ?? targetPower),
-        alpha: Number((1 - Number(params.confidenceLevel ?? 0.95)).toFixed(4)),
+        targetPower:
+          params.confidenceLevel !== undefined
+            ? Number(params.confidenceLevel)
+            : targetPower,
+        alpha:
+          params.confidenceLevel !== undefined
+            ? Number((1 - Number(params.confidenceLevel)).toFixed(4))
+            : alpha,
         effectSize: evalRes.effectSize,
         effectLabelEn: evalRes.effectLabelEn,
         effectLabelZh: evalRes.effectLabelZh,

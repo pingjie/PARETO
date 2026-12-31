@@ -125,11 +125,11 @@ describe('PARETO Mathematical Distributions & Special Functions', () => {
 });
 
 describe('PARETO Stratified Literature & Reference Software Benchmark Suite', () => {
-  it('verifies all 30 stratified benchmarks (9 executed R package outputs + 21 published values/formulas) across 24 engines (7/7 Omics & Genetics)', () => {
+  it('verifies all 50 stratified benchmarks (9 executed R package outputs + 41 published values/formulas) across 39 engines (12/12 Omics & Genetics)', () => {
     const results = runAllLiteratureBenchmarks();
-    expect(results.length).toBe(30);
-    expect(LITERATURE_BENCHMARKS.length).toBe(30);
-    expect(BENCHMARKED_ENGINE_COUNT).toBe(24);
+    expect(results.length).toBe(50);
+    expect(LITERATURE_BENCHMARKS.length).toBe(50);
+    expect(BENCHMARKED_ENGINE_COUNT).toBe(39);
     for (const r of results) {
       expect(
         r.passed,
@@ -137,11 +137,11 @@ describe('PARETO Stratified Literature & Reference Software Benchmark Suite', ()
       ).toBe(true);
     }
 
-    // Verify 100% (7/7) benchmark coverage of Multi-Omics & Statistical Genetics domain
+    // Verify 100% (12/12) benchmark coverage of Multi-Omics & Statistical Genetics domain
     const omicsProcs = ALL_PROCEDURES.filter(
       (p) => PROCEDURE_DOMAIN_MAP[p.id] === 'domain-omics-genetics'
     );
-    expect(omicsProcs.length).toBe(7);
+    expect(omicsProcs.length).toBe(12);
     const benchmarkedSet = new Set(LITERATURE_BENCHMARKS.map((b) => b.procedureId));
     for (const op of omicsProcs) {
       expect(benchmarkedSet.has(op.id), `Omics engine ${op.id} must be benchmarked`).toBe(true);
@@ -149,17 +149,17 @@ describe('PARETO Stratified Literature & Reference Software Benchmark Suite', ()
   });
 });
 
-describe('PARETO Universal Solver, 11 Independent Domains, 55 Engines & 296 Deduplicated Presets', () => {
+describe('PARETO Universal Solver, 11 Independent Domains, 70 Engines & 390 Deduplicated Presets', () => {
   it('parses multi-value range and list parameter grids', () => {
     expect(parseParameterGrid('0.80, 0.90', 0.8)).toEqual([0.8, 0.9]);
     expect(parseParameterGrid('10 to 30 by 10', 10)).toEqual([10, 20, 30]);
     expect(parseParameterGrid('5e-8, 1e-5, 0.05', 5e-8)).toEqual([5e-8, 1e-5, 0.05]);
   });
 
-  it('enforces strict 11-domain partition with zero orphans, zero duplicates, working hypothesis filters, and 55 live engines', () => {
+  it('enforces strict 11-domain partition with zero orphans, zero duplicates, working hypothesis filters, and 70 live engines', () => {
     expect(METHOD_DOMAINS.length).toBe(11);
-    expect(ALL_PROCEDURES.length).toBe(55);
-    expect(DESIGN_PRESETS.length).toBe(296);
+    expect(ALL_PROCEDURES.length).toBe(70);
+    expect(DESIGN_PRESETS.length).toBe(390);
 
     const validDomainIds = new Set(METHOD_DOMAINS.map((d) => d.id));
     expect(validDomainIds.size).toBe(11);
@@ -236,7 +236,7 @@ describe('PARETO Universal Solver, 11 Independent Domains, 55 Engines & 296 Dedu
     }
   }, 60000);
 
-  it('correctly routes clinical & multi-omics/genetics prompts via offline AI Study-Design Assistant', () => {
+  it('correctly routes clinical & multi-omics/genetics prompts via offline AI Study-Design Assistant across all 15 new v0.3.0 engines', () => {
     const rNi = parseStudyDescriptionOffline(AI_EXAMPLE_PROMPTS[0].promptZh);
     expect(rNi.procedureId).toBe('two-proportions');
     expect(rNi.params.hypothesis).toBe('non_inferiority');
@@ -294,6 +294,53 @@ describe('PARETO Universal Solver, 11 Independent Domains, 55 Engines & 296 Dedu
       '16S gut microbiome beta-diversity PERMANOVA study with omega2=0.05 and power 80%'
     );
     expect(rMicro.procedureId).toBe('microbiome-permanova-dmm');
+
+    // Verify all 15 new v0.3.0 statistical engines route accurately
+    expect(
+      parseStudyDescriptionOffline('DIA-MS quantitative proteomics MSstats study across 6000 proteins').procedureId
+    ).toBe('msstats-proteomics-design');
+    expect(
+      parseStudyDescriptionOffline('SCOPIT rare cell subpopulation capture for 10x Visium spatial transcriptomics').procedureId
+    ).toBe('spatial-scopit-fov-design');
+    expect(
+      parseStudyDescriptionOffline('Illumina EPICv2 DNA methylation EWAS case-control cohort at alpha=9e-8').procedureId
+    ).toBe('ewas-methylation-power');
+    expect(
+      parseStudyDescriptionOffline('GCTA-GREML SNP-heritability h2=0.25 and polygenic risk score validation').procedureId
+    ).toBe('greml-prs-heritability');
+    expect(
+      parseStudyDescriptionOffline('Genome-wide pooled CRISPR-Cas9 MAGeCK screen with 4 sgRNAs per gene').procedureId
+    ).toBe('crispr-pooled-screen-power');
+    expect(
+      parseStudyDescriptionOffline('Riley pmsampsize clinical prediction model development with 24 candidate parameters').procedureId
+    ).toBe('prediction-model-riley');
+    expect(
+      parseStudyDescriptionOffline('Simon two-stage optimal Phase II oncology trial with p0=0.05 and p1=0.25').procedureId
+    ).toBe('simon-two-stage-phase2');
+    expect(
+      parseStudyDescriptionOffline('90-day modified Rankin Scale mRS ordinal proportional-odds stroke trial').procedureId
+    ).toBe('ordinal-proportional-odds');
+    expect(
+      parseStudyDescriptionOffline('Fine-Gray competing-risks cumulative incidence subdistribution hazard sHR=0.65').procedureId
+    ).toBe('competing-risks-fine-gray');
+    expect(
+      parseStudyDescriptionOffline('Immuno-oncology delayed separation RMST restricted mean survival time at tau=24 months').procedureId
+    ).toBe('rmst-nonph-survival');
+    expect(
+      parseStudyDescriptionOffline('CAR-T mixture cure survival trial raising long-term cure fraction from 25% to 45%').procedureId
+    ).toBe('mixture-cure-survival');
+    expect(
+      parseStudyDescriptionOffline('1:3 matched case-control study Dupont conditional logistic OR=2.0').procedureId
+    ).toBe('matched-case-control-dupont');
+    expect(
+      parseStudyDescriptionOffline('Observational target trial emulation using propensity score overlap weighting IPTW').procedureId
+    ).toBe('propensity-score-iptw-power');
+    expect(
+      parseStudyDescriptionOffline('mHealth micro-randomized trial MRT push notification proximal effect').procedureId
+    ).toBe('smart-mrt-adaptive-design');
+    expect(
+      parseStudyDescriptionOffline('Multi-reader multi-case MRMC radiology AI ROC study with 6 radiologists').procedureId
+    ).toBe('ccc-and-mrmc-diagnostic');
   });
 
   it('enforces browser-switch detection for Chrome Prompt API & WebGPU WebLLM, retains >= 4 permissive WebLLM presets, and executes mocked Prompt API sessions', async () => {
@@ -400,11 +447,12 @@ describe('PARETO Universal Solver, 11 Independent Domains, 55 Engines & 296 Dedu
     const translateBtns = new Set<string>();
     for (const langMeta of SUPPORTED_LANGUAGES) {
       const ui = getUiText(langMeta.code);
-      expect(ui.subtitleTemplate(11, 55, 296).length).toBeGreaterThan(15);
-      expect(ui.validatedChip(30, 30, 24, 55)).toContain('24/55');
+      expect(ui.subtitleTemplate(11, 70, 390).length).toBeGreaterThan(15);
+      expect(ui.validatedChip(50, 50, 39, 70)).toContain('39/70');
       expect(ui.coreEnginesTab).not.toMatch(/\d/);
       expect(ui.fullCategoriesTab).not.toMatch(/\d/);
-      expect(ui.validationDialogCaption(30, 24, 55)).toContain('30');
+      expect(ui.validationDialogCaption(50, 39, 70)).toContain('50');
+      expect(ui.validationDialogCaption(50, 39, 70)).toContain('12/12');
       expect(ui.tutorialBtn.length).toBeGreaterThan(2);
       expect(ui.aiCopilotBtn.length).toBeGreaterThan(2);
       expect(ui.targetSampleSize.length).toBeGreaterThan(2);
@@ -427,8 +475,8 @@ describe('PARETO Universal Solver, 11 Independent Domains, 55 Engines & 296 Dedu
       expect(stmt).toContain(`PARETO v${APP_VERSION}`);
       statements.add(stmt);
     }
-    expect(APP_VERSION).toBe('0.2.0');
-    expect(getUiText('en').subtitleTemplate(11, 55, 296)).toContain(
+    expect(APP_VERSION).toBe('0.3.0');
+    expect(getUiText('en').subtitleTemplate(11, 70, 390)).toContain(
       'AI-assisted power and sample-size evaluation for trials and omics research'
     );
     expect(statements.size).toBe(9);

@@ -524,6 +524,14 @@ function binomialUpperTail(k, n, p) {
 	if (p >= 1) return 1;
 	return regIncompleteBeta(p, kc, n - kc + 1);
 }
+/** Exact Binomial PMF P(X = k) */
+function binomialPmf(k, n, p) {
+	if (k < 0 || k > n || !Number.isInteger(k)) return 0;
+	if (p === 0) return k === 0 ? 1 : 0;
+	if (p === 1) return k === n ? 1 : 0;
+	const logComb = lnGamma(n + 1) - lnGamma(k + 1) - lnGamma(n - k + 1);
+	return Math.exp(logComb + k * Math.log(p) + (n - k) * Math.log(1 - p));
+}
 /**
 * Exact Negative Binomial CDF P(Y <= k) for Y ~ NB(mean = mu, dispersion = phi = cv^2),
 * where Var(Y) = mu + phi * mu^2 (size r = 1 / phi, p = r / (r + mu)).
@@ -767,7 +775,7 @@ function simulateRnaSeqNbPower(params) {
 var APP_VERSION = {
 	name: "pareto",
 	"private": false,
-	version: "0.2.0",
+	version: "0.3.0",
 	description: "PARETO — Power And Resource Evaluation for Trials and Omics: AI-assisted power and sample-size evaluation for trials and omics research (free for noncommercial use)",
 	license: "PolyForm-Noncommercial-1.0.0",
 	author: "Jie Ping <pingjie811@gmail.com>",
@@ -2703,6 +2711,1865 @@ print(f"N={n}, Wilson Half-Width={hw:.5f} (Target <= ${row.effectSize})")`,
 		}]
 	}
 ];
+// src/engine/procedures/advancedOmicsProcedures.ts
+/**
+* Solve Jung (2005) / Bi & Liu (2016) self-consistent Benjamini-Hochberg FDR per-feature alpha*
+* satisfying alpha* = [fdr * m1 * singleFeaturePower(alpha*)] / [m0 * (1 - fdr)].
+*/
+function solveBhPerFeatureAlpha(fdr, mTotal, m1, evalPowerAtAlpha) {
+	const clampedFdr = Math.min(.95, Math.max(1e-10, fdr));
+	const m0 = Math.max(1, mTotal - m1);
+	const ratioCoef = clampedFdr * m1 / (m0 * (1 - clampedFdr));
+	if (ratioCoef >= .9999) {
+		const aCap = .9999;
+		return {
+			alphaStar: aCap,
+			avgPower: evalPowerAtAlpha(aCap)
+		};
+	}
+	const gLog = (logA) => {
+		const a = Math.exp(logA);
+		return ratioCoef * evalPowerAtAlpha(a) - a;
+	};
+	let lo = Math.log(1e-15);
+	let hi = Math.log(Math.min(.9999, ratioCoef + 1e-12));
+	let alphaStar = 1e-15;
+	if (gLog(lo) > 0) {
+		for (let iter = 0; iter < 36; iter++) {
+			const mid = .5 * (lo + hi);
+			if (gLog(mid) >= 0) lo = mid;
+			else hi = mid;
+		}
+		alphaStar = Math.exp(.5 * (lo + hi));
+	}
+	return {
+		alphaStar,
+		avgPower: evalPowerAtAlpha(alphaStar)
+	};
+}
+/**
+* Exact SCOPIT Multinomial Joint Rare-Subpopulation Capture Probability (Davis, Gao & Navin 2019):
+* Computes P(X_1 >= cMin, ..., X_K >= cMin) where (X_1, ..., X_K, X_{K+1}) ~ Multinomial(N; pi, ..., pi, 1 - K*pi).
+* Factors S = sum_{j=1}^K X_j ~ Binomial(N, K*pi), and conditioned on S = s, evaluates exact symmetric
+* Multinomial(s; 1/K, ..., 1/K) lower-truncated survival via dynamic programming.
+*/
+function exactMultinomialRareCaptureProb(totalCellsN, rareFreqPi, minCellsC, numRareK) {
+	const N = Math.max(1, Math.round(totalCellsN));
+	const c = Math.max(1, Math.round(minCellsC));
+	const K = Math.max(1, Math.min(12, Math.round(numRareK)));
+	const pi = Math.min(.999 / K, Math.max(1e-7, rareFreqPi));
+	if (N < K * c) return 0;
+	if (K === 1) return binomialUpperTail(c, N, pi);
+	const pSum = Math.min(.999999, K * pi);
+	const muS = N * pSum;
+	const sdS = Math.sqrt(Math.max(1e-9, N * pSum * (1 - pSum)));
+	if (muS / K > c + 9 * Math.sqrt(Math.max(1, muS / K)) && muS > 450) {
+		const singleMiss = 1 - binomialUpperTail(c, N, pi);
+		return Math.max(0, Math.min(1, Math.pow(1 - singleMiss, K)));
+	}
+	const sMin = K * c;
+	const sMax = Math.min(N, Math.max(sMin + 30, Math.ceil(muS + 8.5 * sdS + 25)));
+	if (sMin > sMax) return 0;
+	const dpCap = Math.min(sMax, 520);
+	const logFact = new Float64Array(dpCap + 1);
+	for (let i = 1; i <= dpCap; i++) logFact[i] = logFact[i - 1] + Math.log(i);
+	let poly = new Float64Array(dpCap + 1);
+	poly[0] = 1;
+	for (let group = 1; group <= K; group++) {
+		const next = new Float64Array(dpCap + 1);
+		const minPrev = (group - 1) * c;
+		const maxPrev = dpCap - (K - group + 1) * c;
+		for (let prev = minPrev; prev <= maxPrev; prev++) {
+			const baseVal = poly[prev];
+			if (baseVal === 0) continue;
+			for (let m = c; prev + m <= dpCap; m++) next[prev + m] += baseVal * Math.exp(-logFact[m] - m * Math.log(K));
+		}
+		poly = next;
+	}
+	let totalProb = 0;
+	for (let s = sMin; s <= sMax; s++) {
+		const pS = binomialPmf(s, N, pSum);
+		if (pS <= 1e-18) continue;
+		let condOk;
+		if (s <= dpCap) condOk = Math.min(1, Math.max(0, poly[s] * Math.exp(logFact[s])));
+		else {
+			const pOneFail = 1 - binomialUpperTail(c, s, 1 / K);
+			condOk = Math.max(0, 1 - K * pOneFail);
+		}
+		totalProb += pS * condOk;
+	}
+	return Math.min(1, Math.max(0, totalProb));
+}
+var ADVANCED_OMICS_PROCEDURES = [
+	{
+		id: "msstats-proteomics-design",
+		categoryId: "domain-omics-genetics",
+		nameEn: "Quantitative Proteomics & Metabolomics Mixed-Effects Design (MSstats DIA / TMT & BH-FDR)",
+		nameZh: "定量蛋白质组与代谢组混合效应样本量设计（MSstats 非标 DIA / TMT 多重标记 & BH-FDR）",
+		summaryEn: "Sample size and power for label-free DDA/DIA LC-MS/MS proteomics, untargeted metabolomics, and multiplexed TMT/iTRAQ experiments incorporating biological, technical-run, and peptide/feature variance components with missingness and proteome-wide Benjamini-Hochberg FDR control.",
+		summaryZh: "面向非标记（Label-Free DDA/DIA）液质联用定量蛋白质组、非靶向代谢组及 TMT/iTRAQ 同位素多重标记实验：按 MSstats / MSstatsTMT 线性混合效应框架分解个体间生物方差、进样技术方差与肽段/特征残差方差（含缺失率校正），并支持全蛋白组 Benjamini-Hochberg FDR 控制。",
+		formulaLatex: "\\operatorname{SE}(\\hat{\\Delta}_{\\log_2}) = \\sqrt{\\left(\\frac{1}{n_1}+\\frac{1}{n_2}\\right)\\left(\\sigma_{\\text{bio}}^2 + \\frac{\\sigma_{\\text{tech}}^2}{R} + \\frac{\\sigma_{\\text{pep}}^2}{R \\cdot F(1-\\eta)}\\right)}, \\quad \\delta = \\frac{|\\log_2(\\text{FC})|}{\\operatorname{SE}}, \\quad t_{\\nu}(\\delta)",
+		supportedTargets: [
+			"sample_size",
+			"power",
+			"effect_size"
+		],
+		effectParamKey: "foldChange",
+		effectSearchBounds: () => [1.05, 10],
+		minN1: 3,
+		parameters: [
+			{
+				key: "assayPlatform",
+				labelEn: "Mass-Spectrometry Quantification Workflow",
+				labelZh: "质谱定量实验平台与设计模式",
+				hintEn: "Label-free DIA/DDA (MSstats) or isobaric TMT/iTRAQ multiplex mixtures (MSstatsTMT)",
+				hintZh: "非标记 DIA/DDA 液质定量（MSstats）或同位素标记 TMT/iTRAQ 多混合物桥接设计（MSstatsTMT）",
+				type: "select",
+				defaultValue: "label_free_dia",
+				options: [{
+					value: "label_free_dia",
+					labelEn: "Label-Free DIA / DDA Proteomics or LC-MS Metabolomics (MSstats)",
+					labelZh: "非标记 DIA / DDA 定量蛋白组或非靶向代谢组 (MSstats)"
+				}, {
+					value: "tmt_multiplex",
+					labelEn: "Isobaric TMT / iTRAQ Multiplexed Mixtures with Bridge Channel (MSstatsTMT)",
+					labelZh: "TMT / iTRAQ 同位素多通道混合标记实验 (MSstatsTMT)"
+				}]
+			},
+			{
+				key: "fdrMode",
+				labelEn: "Multiple-Testing Framework",
+				labelZh: "多重检验校正模式",
+				hintEn: "Proteome-wide Benjamini-Hochberg FDR across m proteins, or single-feature t-test (MSstats::designSampleSize)",
+				hintZh: "全蛋白组/全代谢组 BH-FDR 自适应假发现率控制，或单蛋白/预设阈值精确非中心 t 检验",
+				type: "select",
+				defaultValue: "proteome_bh_fdr",
+				options: [{
+					value: "proteome_bh_fdr",
+					labelEn: "Proteome-Wide Benjamini-Hochberg FDR Control (Choi et al. 2014 / Jung 2005)",
+					labelZh: "全蛋白组 Benjamini-Hochberg FDR 假发现率控制"
+				}, {
+					value: "single_protein_t",
+					labelEn: "Single-Protein / Targeted PRM Exact Non-Central t-Test",
+					labelZh: "靶向蛋白 PRM/MRM 或单特征预设 α 精确非中心 t 检验"
+				}]
+			},
+			{
+				key: "power",
+				labelEn: "Target Power / Average DA Sensitivity (1 - β)",
+				labelZh: "目标统计把握度 / 平均差异蛋白检出率 (1 - β)",
+				hintEn: "0.80 or 0.90 (supports multi-grid e.g. 0.80, 0.90)",
+				hintZh: "常用 0.80 或 0.90（支持多值网格输入如 0.80, 0.90）",
+				type: "number",
+				defaultValue: .8,
+				min: .4,
+				max: .999,
+				step: .05,
+				allowGrid: true,
+				hideWhenTarget: "power"
+			},
+			{
+				key: "alpha",
+				labelEn: "Target BH-FDR (q) or Two-Sided Alpha (α)",
+				labelZh: "目标假发现率 BH-FDR (q) 或双侧 α",
+				hintEn: "0.05 standard for quantitative proteomics & metabolomics",
+				hintZh: "定量蛋白组/代谢组常设 FDR = 0.05 或 0.01",
+				type: "number",
+				defaultValue: .05,
+				min: 1e-7,
+				max: .5,
+				step: .01,
+				allowGrid: true
+			},
+			{
+				key: "foldChange",
+				labelEn: "Target Abundance Fold-Change (FC > 1)",
+				labelZh: "目标蛋白/代谢物丰度倍数变化 (FC > 1)",
+				hintEn: "Linear abundance ratio (e.g. 1.5 corresponds to log2FC = 0.585; 2.0 corresponds to log2FC = 1.0)",
+				hintZh: "线性丰度比值（如 1.5 对应 log2FC = 0.585，2.0 对应 log2FC = 1.0；支持网格输入）",
+				type: "number",
+				defaultValue: 1.5,
+				min: 1.05,
+				max: 20,
+				step: .1,
+				allowGrid: true,
+				hideWhenTarget: "effect_size"
+			},
+			{
+				key: "sdBioLog2",
+				labelEn: "Biological Subject SD on log₂ Scale (σ_bio)",
+				labelZh: "个体间生物学标准差 log₂ 尺度 (σ_bio)",
+				hintEn: "0.15-0.25 for cell lines, 0.35-0.55 for human tissue, 0.50-0.80 for plasma/serum cohorts",
+				hintZh: "细胞系约 0.15~0.25，人类组织队列约 0.35~0.55，血浆/血清蛋白组常达 0.50~0.80",
+				type: "number",
+				defaultValue: .4,
+				min: .02,
+				max: 4,
+				step: .05,
+				allowGrid: true
+			},
+			{
+				key: "sdTechLog2",
+				labelEn: "Technical LC-MS Run SD on log₂ Scale (σ_tech)",
+				labelZh: "液质进样技术重复标准差 log₂ 尺度 (σ_tech)",
+				hintEn: "Typical modern DIA-MS run-to-run SD is 0.10-0.20 (0 if already absorbed into σ_bio)",
+				hintZh: "现代 DIA 质谱技术重复标准差通常为 0.10~0.20（若已合并入总 SD 可设 0）",
+				type: "number",
+				defaultValue: .15,
+				min: 0,
+				max: 2,
+				step: .05,
+				allowGrid: true
+			},
+			{
+				key: "sdPeptideLog2",
+				labelEn: "Peptide / Transition Residual SD on log₂ Scale (σ_pep)",
+				labelZh: "肽段 / 碎片离子残差标准差 log₂ 尺度 (σ_pep)",
+				hintEn: "Feature-level residual noise before protein summarization (typically 0.20-0.40; 0 for pre-summarized)",
+				hintZh: "汇总到蛋白水平前的肽段/离子级残差噪声（常为 0.20~0.40；代谢物单峰定量可设 0.15）",
+				type: "number",
+				defaultValue: .25,
+				min: 0,
+				max: 3,
+				step: .05
+			},
+			{
+				key: "techRunsPerSample",
+				labelEn: "Technical LC-MS Runs per Biological Sample (R)",
+				labelZh: "每份生物样本的技术重复进样次数 (R)",
+				hintEn: "Usually R = 1 (investing budget in biological replicates n almost always outperforms R > 1)",
+				hintZh: "通常为 1（增加独立生物样本数 n 的统计收益显著高于增加技术进样次数 R）",
+				type: "number",
+				defaultValue: 1,
+				min: 1,
+				max: 10,
+				step: 1
+			},
+			{
+				key: "peptidesPerProtein",
+				labelEn: "Quantified Peptides / Transitions per Protein (F)",
+				labelZh: "每个蛋白质平均定量肽段 / 特征离子数 (F)",
+				hintEn: "Typical DIA quantifies 4-8 peptides/protein; set F = 1 for single-feature metabolomics",
+				hintZh: "DIA 蛋白组常见 4~8 条肽段/蛋白；非靶向代谢组单特征定量可设为 1",
+				type: "number",
+				defaultValue: 5,
+				min: 1,
+				max: 100,
+				step: 1
+			},
+			{
+				key: "missingnessRate",
+				labelEn: "Feature-Level Missing Value Proportion (η_miss)",
+				labelZh: "特征/肽段级缺失值比例 (η_miss)",
+				hintEn: "0.05-0.15 for DIA-NN/Spectronaut, 0.20-0.35 for DDA label-free",
+				hintZh: "DIA 定量常见缺失率 0.05~0.15，传统 DDA 非标定量常达 0.20~0.35",
+				type: "number",
+				defaultValue: .15,
+				min: 0,
+				max: .8,
+				step: .05
+			},
+			{
+				key: "tmtChannelsPerPlex",
+				labelEn: "TMT / iTRAQ Channels per Mixture Plex",
+				labelZh: "每个 TMT 混合批次（Plex）总通道数",
+				hintEn: "e.g. 11 (TMT11), 16 (TMTpro 16-plex), or 18 (TMTpro 18-plex)",
+				hintZh: "常用 TMT-11、TMTpro-16 或 TMTpro-18 通道",
+				type: "number",
+				defaultValue: 16,
+				min: 4,
+				max: 32,
+				step: 1,
+				visibleWhen: (v) => String(v.assayPlatform ?? "label_free_dia") === "tmt_multiplex"
+			},
+			{
+				key: "tmtBridgeChannels",
+				labelEn: "Pooled Reference / Bridge Channels per Plex",
+				labelZh: "每批次混合内标桥接通道数 (Bridge)",
+				hintEn: "Typically 1 or 2 pooled reference channels per TMT mixture for cross-plex normalization",
+				hintZh: "跨批次归一化通常每 Plex 预留 1~2 个混合质控桥接通道（MSstatsTMT 推荐 ≥ 1）",
+				type: "number",
+				defaultValue: 2,
+				min: 0,
+				max: 4,
+				step: 1,
+				visibleWhen: (v) => String(v.assayPlatform ?? "label_free_dia") === "tmt_multiplex"
+			},
+			{
+				key: "totalProteins",
+				labelEn: "Total Quantified Proteins / Metabolites Tested (m)",
+				labelZh: "全组学总检验蛋白 / 代谢物特征数 (m)",
+				hintEn: "e.g. 5,000-8,000 for tissue DIA proteomics, 600-1,500 for plasma proteomics or metabolomics",
+				hintZh: "组织/细胞深度 DIA 常见 5000~8000 个蛋白，血浆蛋白组或代谢组常见 600~2000 个特征",
+				type: "number",
+				defaultValue: 5e3,
+				min: 10,
+				max: 1e5,
+				step: 500,
+				visibleWhen: (v) => String(v.fdrMode ?? "proteome_bh_fdr") === "proteome_bh_fdr"
+			},
+			{
+				key: "daProteins",
+				labelEn: "Expected Differentially Abundant Features (m₁)",
+				labelZh: "预期真实差异丰度蛋白 / 代谢物数量 (m₁)",
+				hintEn: "Expected number of truly differential features (e.g. 100 to 300)",
+				hintZh: "预期存在真实差异的特征数量（如 100~300，决定 BH-FDR 有效显著性阈值 α*）",
+				type: "number",
+				defaultValue: 150,
+				min: 1,
+				max: 5e4,
+				step: 25,
+				visibleWhen: (v) => String(v.fdrMode ?? "proteome_bh_fdr") === "proteome_bh_fdr"
+			},
+			{
+				key: "allocationRatio",
+				labelEn: "Group Allocation Ratio (k = n₂ / n₁)",
+				labelZh: "组间样本分配比 (k = n₂ / n₁)",
+				hintEn: "1.0 for balanced groups",
+				hintZh: "1.0 表示两组均衡生物重复",
+				type: "number",
+				defaultValue: 1,
+				min: .2,
+				max: 10,
+				step: .1
+			},
+			{
+				key: "n1",
+				labelEn: "Biological Subjects in Group 1 (n₁)",
+				labelZh: "组 1 生物学样本数 (n₁)",
+				hintEn: "Biological replicates in Group 1 when solving for Power or MDES",
+				hintZh: "求解把握度或最小可检出倍数时的组 1 独立生物样本数",
+				type: "number",
+				defaultValue: 15,
+				min: 3,
+				max: 5e3,
+				step: 1,
+				allowGrid: true,
+				hideWhenTarget: "sample_size"
+			},
+			{
+				key: "dropoutRate",
+				labelEn: "Sample QC Failure / Attrition Rate",
+				labelZh: "样本制备失败 / 质控剔除率",
+				hintEn: "0 to 0.50 (e.g. 0.05 for LC-MS QC exclusions)",
+				hintZh: "酶解制样或质谱质控剔除预留比例（如 0.05 或 0.10）",
+				type: "number",
+				defaultValue: 0,
+				min: 0,
+				max: .5,
+				step: .05
+			}
+		],
+		evaluatePower: (n1Input, params) => {
+			const n1 = Math.max(3, Math.round(n1Input));
+			const ratio = Math.max(.1, Number(params.allocationRatio ?? 1));
+			const n2 = Math.max(3, Math.ceil(n1 * ratio));
+			const totalN = n1 + n2;
+			const platform = String(params.assayPlatform ?? "label_free_dia");
+			const fdrMode = String(params.fdrMode ?? "proteome_bh_fdr");
+			const alphaOrFdr = Math.min(.5, Math.max(1e-10, Number(params.alpha ?? .05)));
+			const fc = Math.max(1.001, Number(params.foldChange ?? 1.5));
+			const log2Fc = Math.abs(Math.log2(fc));
+			const sdBio = Math.max(1e-4, Number(params.sdBioLog2 ?? .4));
+			const sdTech = Math.max(0, Number(params.sdTechLog2 ?? .15));
+			const sdPep = Math.max(0, Number(params.sdPeptideLog2 ?? .25));
+			const runsR = Math.max(1, Math.round(Number(params.techRunsPerSample ?? 1)));
+			const pepF = Math.max(1, Number(params.peptidesPerProtein ?? 5));
+			const miss = Math.min(.85, Math.max(0, Number(params.missingnessRate ?? .15)));
+			const effFeatures = Math.max(1, pepF * (1 - miss));
+			let varPerSubject = sdBio * sdBio + sdTech * sdTech / runsR + sdPep * sdPep / (runsR * effFeatures);
+			let df = Math.max(2, totalN - 2);
+			let tmtMixtures = 0;
+			if (platform === "tmt_multiplex") {
+				const totalChannels = Math.max(4, Math.round(Number(params.tmtChannelsPerPlex ?? 16)));
+				const bridgeChannels = Math.min(totalChannels - 2, Math.max(0, Math.round(Number(params.tmtBridgeChannels ?? 2))));
+				const bioChannelsPerPlex = Math.max(2, totalChannels - bridgeChannels);
+				tmtMixtures = Math.ceil(totalN / bioChannelsPerPlex);
+				const bridgeFactor = tmtMixtures > 1 && bridgeChannels > 0 ? 1 + sdTech * sdTech / (bridgeChannels * Math.max(1e-6, varPerSubject)) : 1;
+				varPerSubject *= bridgeFactor;
+				df = Math.max(2, totalN - tmtMixtures - 1);
+			}
+			const sdEffLog2 = Math.sqrt(varPerSubject);
+			const seContrast = sdEffLog2 * Math.sqrt(1 / n1 + 1 / n2);
+			const ncp = log2Fc / Math.max(1e-12, seContrast);
+			const singleProteinPower = (a) => {
+				const tCrit = studentTQuantile(1 - Math.min(.9999, Math.max(1e-15, a)) / 2, df);
+				const pUpper = 1 - nonCentralTCdf(tCrit, df, ncp);
+				const pLower = nonCentralTCdf(-tCrit, df, ncp);
+				return Math.min(1, Math.max(0, pUpper + pLower));
+			};
+			let power;
+			let perProteinAlpha = alphaOrFdr;
+			if (fdrMode === "single_protein_t") power = singleProteinPower(alphaOrFdr);
+			else {
+				const mTotal = Math.max(10, Math.round(Number(params.totalProteins ?? 5e3)));
+				const solved = solveBhPerFeatureAlpha(alphaOrFdr, mTotal, Math.min(mTotal - 1, Math.max(1, Math.round(Number(params.daProteins ?? 150)))), singleProteinPower);
+				power = solved.avgPower;
+				perProteinAlpha = solved.alphaStar;
+			}
+			return {
+				power,
+				n1,
+				n2,
+				totalN,
+				effectSize: Number(fc.toFixed(4)),
+				effectLabelEn: "Fold-Change (FC)",
+				effectLabelZh: "丰度倍数 (FC)",
+				extraMetrics: {
+					log2FoldChange: Number(log2Fc.toFixed(4)),
+					effectiveSubjectSdLog2: Number(sdEffLog2.toFixed(4)),
+					effectivePeptides: Number(effFeatures.toFixed(2)),
+					perFeatureAlphaStar: Number(perProteinAlpha.toExponential(3)),
+					totalLcMsRuns: platform === "tmt_multiplex" ? tmtMixtures * runsR : totalN * runsR,
+					requiredTmtPlexes: platform === "tmt_multiplex" ? tmtMixtures : void 0
+				}
+			};
+		},
+		generateReport: (row, lang) => {
+			const p = row.params;
+			const m = row.extraMetrics ?? {};
+			const isTmt = String(p.assayPlatform ?? "label_free_dia") === "tmt_multiplex";
+			const isFdr = String(p.fdrMode ?? "proteome_bh_fdr") === "proteome_bh_fdr";
+			if (lang === "zh") return `依据定量质谱混合效应实验设计模型（Choi et al. 2014 MSstats${isTmt ? " / Huang et al. 2020 MSstatsTMT" : ""}），在个体生物标准差 σ_bio = ${p.sdBioLog2}、进样技术标准差 σ_tech = ${p.sdTechLog2}（R = ${p.techRunsPerSample} 次/样本）、特征残差 σ_pep = ${p.sdPeptideLog2}（有效特征数 ${m.effectivePeptides}，缺失率 ${Number(p.missingnessRate) * 100}%，汇总蛋白有效 log₂ SD = ${m.effectiveSubjectSdLog2}）条件下，为检出丰度倍数变化 FC = ${row.effectSize}（|log₂FC| = ${m.log2FoldChange}），${isFdr ? `控制全组学 Benjamini-Hochberg FDR ≤ ${row.alpha}（总特征 m = ${p.totalProteins}，预期差异特征 m₁ = ${p.daProteins}，等效单蛋白显著性阈值 α* = ${m.perFeatureAlphaStar}）` : `采用双侧显著性水准 α = ${row.alpha}`}，每组需 n₁ = ${row.n1}、n₂ = ${row.n2} 例独立生物学样本（总样本 N = ${row.totalN}${isTmt ? `，共需 ${m.requiredTmtPlexes} 个 TMT 混合批次` : `，共 ${m.totalLcMsRuns} 针液质进样`}），可达统计把握度 ${(row.achievedPower * 100).toFixed(2)}%。`;
+			return `Using the quantitative mass-spectrometry linear mixed-effects design framework (Choi et al. 2014 MSstats${isTmt ? " / Huang et al. 2020 MSstatsTMT" : ""}) with biological SD σ_bio = ${p.sdBioLog2}, technical run SD σ_tech = ${p.sdTechLog2} (R = ${p.techRunsPerSample} run/sample), and peptide residual SD σ_pep = ${p.sdPeptideLog2} (${m.effectivePeptides} effective features after ${Number(p.missingnessRate) * 100}% missingness; summarized log₂ SD = ${m.effectiveSubjectSdLog2}), detecting an abundance fold-change of FC = ${row.effectSize} (|log₂FC| = ${m.log2FoldChange}) ${isFdr ? `at proteome-wide Benjamini-Hochberg FDR = ${row.alpha} across m = ${p.totalProteins} features (m₁ = ${p.daProteins} differential; per-feature α* = ${m.perFeatureAlphaStar})` : `at two-sided α = ${row.alpha}`} requires n₁ = ${row.n1} and n₂ = ${row.n2} biological replicates (Total N = ${row.totalN}${isTmt ? ` across ${m.requiredTmtPlexes} TMT mixtures` : `, ${m.totalLcMsRuns} LC-MS runs`}), achieving ${(row.achievedPower * 100).toFixed(2)}% power.`;
+		},
+		generateRCode: (row) => {
+			const p = row.params;
+			const m = row.extraMetrics ?? {};
+			return `# R / Bioconductor Verification: Quantitative Proteomics Mixed-Effects Design (MSstats)
+# Install Bioconductor MSstats if needed: BiocManager::install("MSstats")
+n1 <- ${row.n1}; n2 <- ${row.n2}
+fc <- ${row.effectSize}; delta_log2 <- abs(log2(fc))
+sd_eff <- ${m.effectiveSubjectSdLog2} # Summarized subject-level log2 SD
+df <- ${String(p.assayPlatform) === "tmt_multiplex" ? Math.max(2, row.totalN - Number(m.requiredTmtPlexes ?? 1) - 1) : Math.max(2, row.totalN - 2)}
+alpha_star <- ${m.perFeatureAlphaStar}
+se_diff <- sd_eff * sqrt(1 / n1 + 1 / n2)
+t_crit <- qt(1 - alpha_star / 2, df = df)
+achieved_power <- 1 - pt(t_crit, df = df, ncp = delta_log2 / se_diff) +
+  pt(-t_crit, df = df, ncp = delta_log2 / se_diff)
+cat(sprintf("MSstats Analytical Non-Central t Power (n1=%d, n2=%d): %.5f\\n", n1, n2, achieved_power))`;
+		},
+		generatePythonCode: (row) => {
+			const p = row.params;
+			const m = row.extraMetrics ?? {};
+			return `# Python (SciPy) Verification: Quantitative Proteomics Mixed-Effects Power
+import numpy as np
+from scipy.stats import t, nct
+
+n1, n2 = ${row.n1}, ${row.n2}
+delta_log2 = abs(np.log2(${row.effectSize}))
+sd_eff = ${m.effectiveSubjectSdLog2}
+df = ${String(p.assayPlatform) === "tmt_multiplex" ? Math.max(2, row.totalN - Number(m.requiredTmtPlexes ?? 1) - 1) : Math.max(2, row.totalN - 2)}
+alpha_star = ${m.perFeatureAlphaStar}
+ncp = delta_log2 / (sd_eff * np.sqrt(1 / n1 + 1 / n2))
+t_crit = t.ppf(1 - alpha_star / 2, df)
+pwr = 1 - nct.cdf(t_crit, df, ncp) + nct.cdf(-t_crit, df, ncp)
+print(f"Achieved Power: {pwr:.5f}")`;
+		},
+		references: [
+			{
+				authors: "Choi M, Chang CY, Clough T, Broudy D, Killeen T, MacLean B, Vitek O",
+				year: 2014,
+				title: "MSstats: an R package for statistical analysis of quantitative mass spectrometry-based proteomic experiments",
+				journal: "Bioinformatics 30(17):2524-2526"
+			},
+			{
+				authors: "Kohler D, Staniak M, Tsai TH, Huang T, Shulman N, Bernhardt OM, et al.",
+				year: 2023,
+				title: "MSstats Version 4.0: Statistical Analyses of Quantitative Mass Spectrometry-Based Proteomic Experiments with Chromatography-Based Quantification at Scale",
+				journal: "Journal of Proteome Research 22(5):1466-1482"
+			},
+			{
+				authors: "Huang T, Choi M, Tzouros M, Golling S, Pandya NJ, Banfai B, Dunkley T, Vitek O",
+				year: 2020,
+				title: "MSstatsTMT: Statistical Detection of Differentially Abundant Proteins in Experiments with Isobaric Labeling and Multiple Mixtures",
+				journal: "Molecular & Cellular Proteomics 19(10):1706-1723"
+			}
+		]
+	},
+	{
+		id: "spatial-scopit-fov-design",
+		categoryId: "domain-omics-genetics",
+		nameEn: "Spatial Omics FOV Sampling & Rare Cell-Subpopulation Discovery (SCOPIT & Baker 2023)",
+		nameZh: "空间组学视野采样（FOV/ROI）与单细胞稀有细胞亚群捕获设计（SCOPIT / Baker 2023）",
+		summaryEn: "Exact multinomial rare cell-state capture sample size (Davis, Gao & Navin 2019 SCOPIT) for single-cell/spatial atlases and multi-specimen spatial transcriptomics / multiplexed imaging Field-of-View (FOV) power accounting for within-tissue spatial patchiness ICC (Baker et al. 2023).",
+		summaryZh: "覆盖单细胞与空间图谱稀有细胞亚群发现所需的精确多项分布捕获细胞数计算（Davis et al. 2019 SCOPIT：保证以目标概率同时捕获 K 类稀有细胞各至少 c 个），以及多标本空间转录组/多重免疫荧光（MERFISH/Xenium/CosMx/CODEX）视野（FOV/ROI）多水平采样把握度（Baker et al. 2023）。",
+		formulaLatex: "P_{\\text{SCOPIT}} = P\\!\\left(\\bigcap_{j=1}^K \\{X_j \\ge c_{\\min}\\} \\,\\middle|\\, \\mathbf{X}\\sim\\operatorname{Multinomial}(N,\\boldsymbol{\\pi})\\right), \\quad \\sigma_{\\text{spec}}^2 = \\sigma_{\\text{bio}}^2 + \\frac{\\sigma_{\\text{fov}}^2}{m_{\\text{fov}}} + \\frac{1}{m_{\\text{fov}} C_{\\text{fov}} \\pi}",
+		supportedTargets: [
+			"sample_size",
+			"power",
+			"effect_size"
+		],
+		effectParamKey: "rareFreqPi",
+		effectSearchBounds: () => [5e-4, .45],
+		minN1: 3,
+		parameters: [
+			{
+				key: "designMode",
+				labelEn: "Single-Cell / Spatial Sampling Objective",
+				labelZh: "空间与单细胞实验设计目标",
+				hintEn: "Exact SCOPIT multinomial rare cell discovery or multi-specimen spatial FOV/ROI niche comparison",
+				hintZh: "SCOPIT 稀有细胞亚群精确多项分布捕获细胞数，或多患者组织切片空间视野（FOV/ROI）生态位比较",
+				type: "select",
+				defaultValue: "scopit_rare_subpop",
+				options: [{
+					value: "scopit_rare_subpop",
+					labelEn: "Exact Multinomial Rare Cell-Subpopulation Discovery (SCOPIT · Davis et al. 2019)",
+					labelZh: "稀有细胞亚群精确多项分布捕获细胞数 (SCOPIT · Davis 2019)"
+				}, {
+					value: "spatial_fov_roi",
+					labelEn: "Multi-Specimen Spatial Omics FOV / ROI Niche Comparison (Baker et al. 2023)",
+					labelZh: "多标本空间组学视野 (FOV/ROI) 生态位富集比较 (Baker 2023)"
+				}]
+			},
+			{
+				key: "power",
+				labelEn: "Target Joint Capture Probability or Statistical Power (1 - β)",
+				labelZh: "目标联合捕获概率或统计把握度 (1 - β)",
+				hintEn: "0.95 standard for SCOPIT rare-cell atlas discovery; 0.80 or 0.90 for spatial FOV group comparison",
+				hintZh: "SCOPIT 稀有亚群捕获常设 0.95；空间 FOV 组间比较常设 0.80 或 0.90",
+				type: "number",
+				defaultValue: .95,
+				min: .5,
+				max: .9999,
+				step: .05,
+				allowGrid: true,
+				hideWhenTarget: "power"
+			},
+			{
+				key: "alpha",
+				labelEn: "Two-Sided Alpha (α, for Spatial FOV Comparison)",
+				labelZh: "双侧显著性水准 α（空间 FOV 组间比较模式）",
+				hintEn: "Used in Spatial FOV group comparison (e.g. 0.05 or Bonferroni-adjusted for multiple niches)",
+				hintZh: "用于空间 FOV 组间生态位比较（如 0.05 或多邻域校正阈值）",
+				type: "number",
+				defaultValue: .05,
+				min: 1e-6,
+				max: .5,
+				step: .01,
+				allowGrid: true,
+				visibleWhen: (v) => String(v.designMode ?? "scopit_rare_subpop") === "spatial_fov_roi"
+			},
+			{
+				key: "rareFreqPi",
+				labelEn: "Rare Subpopulation / Spatial Niche Frequency (π)",
+				labelZh: "目标稀有细胞亚群或空间生态位占比 (π)",
+				hintEn: "e.g. 0.01 (1%), 0.005 (0.5%), or 0.002 (0.2%); supports multi-grid \"0.005, 0.01, 0.02\"",
+				hintZh: "目标稀有亚群或空间邻域细胞比例（如 0.01 = 1%，支持多值网格输入如 0.005, 0.01, 0.02）",
+				type: "number",
+				defaultValue: .01,
+				min: 2e-4,
+				max: .49,
+				step: .005,
+				allowGrid: true,
+				hideWhenTarget: "effect_size"
+			},
+			{
+				key: "minCellsCapture",
+				labelEn: "Minimum Cells Required per Rare Subpopulation (c_min)",
+				labelZh: "每类稀有亚群最少需捕获的细胞数 (c_min)",
+				hintEn: "Minimum cells needed for reliable clustering/marker calling (typically 10, 20, or 50 cells)",
+				hintZh: "足以支撑稳定聚类与标志基因识别的最少捕获细胞数（常取 10、20 或 50 个细胞）",
+				type: "number",
+				defaultValue: 10,
+				min: 1,
+				max: 200,
+				step: 5,
+				allowGrid: true,
+				visibleWhen: (v) => String(v.designMode ?? "scopit_rare_subpop") === "scopit_rare_subpop"
+			},
+			{
+				key: "numRarePopulationsK",
+				labelEn: "Number of Distinct Rare Subpopulations to Capture Jointly (K)",
+				labelZh: "需同时捕获的独立稀有细胞亚群种类数 (K)",
+				hintEn: "K = 1 for single rare cell state; K >= 2 evaluates exact joint multinomial capture probability",
+				hintZh: "K = 1 为单一稀有亚群；K ≥ 2 计算同时捕获全部 K 类稀有亚群的精确多项分布联合概率",
+				type: "number",
+				defaultValue: 1,
+				min: 1,
+				max: 12,
+				step: 1,
+				allowGrid: true,
+				visibleWhen: (v) => String(v.designMode ?? "scopit_rare_subpop") === "scopit_rare_subpop"
+			},
+			{
+				key: "fovsPerSpecimen",
+				labelEn: "Imaged Fields of View (FOVs / ROIs) per Specimen (m_fov)",
+				labelZh: "每份组织标本采集的空间视野数 (m_fov)",
+				hintEn: "Number of spatial ROIs/FOVs imaged per patient tissue block (e.g. 4, 8, or 15 FOVs)",
+				hintZh: "每例患者组织切片扫描的视野 ROI 数量（如 4、8 或 15 个 FOV，支持网格对比）",
+				type: "number",
+				defaultValue: 6,
+				min: 1,
+				max: 200,
+				step: 1,
+				allowGrid: true,
+				visibleWhen: (v) => String(v.designMode ?? "scopit_rare_subpop") === "spatial_fov_roi"
+			},
+			{
+				key: "cellsPerFov",
+				labelEn: "Segmented Cells per Spatial FOV (C_fov)",
+				labelZh: "单个空间视野平均分割细胞数 (C_fov)",
+				hintEn: "Typical 0.5×0.5 mm tissue FOV contains 800-3,000 segmented cells",
+				hintZh: "单个空间视野平均分割获得的细胞数（常见 800~3000 细胞/FOV）",
+				type: "number",
+				defaultValue: 1500,
+				min: 50,
+				max: 1e5,
+				step: 250,
+				visibleWhen: (v) => String(v.designMode ?? "scopit_rare_subpop") === "spatial_fov_roi"
+			},
+			{
+				key: "spatialLog2Fc",
+				labelEn: "Target Spatial Niche / Co-Localization Fold-Change (FC)",
+				labelZh: "目标空间生态位丰度或共定位富集倍数 (FC)",
+				hintEn: "Expected enrichment fold-change between patient groups (e.g. 1.6 or 2.0)",
+				hintZh: "两组患者间空间邻域丰度或细胞共定位强度的预期倍数变化（如 1.6 或 2.0）",
+				type: "number",
+				defaultValue: 1.75,
+				min: 1.05,
+				max: 15,
+				step: .1,
+				allowGrid: true,
+				visibleWhen: (v) => String(v.designMode ?? "scopit_rare_subpop") === "spatial_fov_roi"
+			},
+			{
+				key: "sdPatientSpatial",
+				labelEn: "Between-Patient Biological SD on log₂ Scale (σ_bio)",
+				labelZh: "患者间空间特征生物学标准差 log₂ 尺度 (σ_bio)",
+				hintEn: "True patient-to-patient heterogeneity (typically 0.40-0.75)",
+				hintZh: "不同患者组织标本间的真实生物学异质性标准差（常为 0.40~0.75）",
+				type: "number",
+				defaultValue: .55,
+				min: .05,
+				max: 4,
+				step: .05,
+				visibleWhen: (v) => String(v.designMode ?? "scopit_rare_subpop") === "spatial_fov_roi"
+			},
+			{
+				key: "sdWithinTissueFov",
+				labelEn: "Within-Tissue FOV Patchiness SD on log₂ Scale (σ_fov)",
+				labelZh: "同一组织内不同视野的空间斑块异质性标准差 (σ_fov)",
+				hintEn: "Spatial patchiness across FOVs within the same tumor/organ (typically 0.50-1.00; reduced by 1/√m_fov)",
+				hintZh: "同一切片不同区域（如肿瘤核心 vs 浸润边缘）的空间异质性 SD（增加 m_fov 可降低该误差）",
+				type: "number",
+				defaultValue: .7,
+				min: 0,
+				max: 5,
+				step: .05,
+				visibleWhen: (v) => String(v.designMode ?? "scopit_rare_subpop") === "spatial_fov_roi"
+			},
+			{
+				key: "n1",
+				labelEn: "Total Sequenced Cells (SCOPIT) or Specimens in Group 1 (Spatial FOV)",
+				labelZh: "捕获总细胞数（SCOPIT）或组 1 患者标本数（空间 FOV）",
+				hintEn: "Cells sequenced in SCOPIT mode, or biological specimens per arm in Spatial FOV mode",
+				hintZh: "SCOPIT 模式下为单样本测序总细胞数；空间 FOV 模式下为组 1 独立组织标本数",
+				type: "number",
+				defaultValue: 1600,
+				min: 3,
+				max: 2e6,
+				step: 50,
+				allowGrid: true,
+				hideWhenTarget: "sample_size"
+			},
+			{
+				key: "dropoutRate",
+				labelEn: "Doublet / Low-Quality Cell or Tissue QC Loss Rate",
+				labelZh: "双细胞/低质量细胞或切片脱片剔除比例",
+				hintEn: "e.g. 0.10-0.15 for single-cell doublet/ambient-RNA QC filtering",
+				hintZh: "单细胞双细胞/低质控过滤比例或空间切片脱片损耗率（如 0.10）",
+				type: "number",
+				defaultValue: 0,
+				min: 0,
+				max: .7,
+				step: .05
+			}
+		],
+		evaluatePower: (n1Input, params) => {
+			const mode = String(params.designMode ?? "scopit_rare_subpop");
+			const pi = Math.min(.49, Math.max(1e-4, Number(params.rareFreqPi ?? .01)));
+			if (mode === "scopit_rare_subpop") {
+				const totalCells = Math.max(1, Math.round(n1Input));
+				const cMin = Math.max(1, Math.round(Number(params.minCellsCapture ?? 10)));
+				const kPop = Math.max(1, Math.min(12, Math.round(Number(params.numRarePopulationsK ?? 1))));
+				return {
+					power: exactMultinomialRareCaptureProb(totalCells, pi, cMin, kPop),
+					n1: totalCells,
+					totalN: totalCells,
+					effectSize: Number(pi.toFixed(5)),
+					effectLabelEn: "Rare Cell Frequency π",
+					effectLabelZh: "稀有亚群频率 π",
+					extraMetrics: {
+						expectedCellsPerSubpop: Number((totalCells * pi).toFixed(2)),
+						minCellsRequiredEach: cMin,
+						rareSubpopulationsK: kPop
+					}
+				};
+			}
+			const n1 = Math.max(3, Math.round(n1Input));
+			const n2 = n1;
+			const totalN = n1 + n2;
+			const alpha = Math.min(.5, Math.max(1e-8, Number(params.alpha ?? .05)));
+			const mFov = Math.max(1, Math.round(Number(params.fovsPerSpecimen ?? 6)));
+			const cFov = Math.max(20, Number(params.cellsPerFov ?? 1500));
+			const fc = Math.max(1.01, Number(params.spatialLog2Fc ?? 1.75));
+			const deltaLog2 = Math.abs(Math.log2(fc));
+			const sdBio = Math.max(.01, Number(params.sdPatientSpatial ?? .55));
+			const sdFov = Math.max(0, Number(params.sdWithinTissueFov ?? .7));
+			const poissonCountVarLog2 = 1 / Math.max(1e-6, Math.LN2 * Math.LN2 * mFov * cFov * pi);
+			const specimenVarLog2 = sdBio * sdBio + sdFov * sdFov / mFov + poissonCountVarLog2;
+			const seDiff = Math.sqrt(specimenVarLog2 * (1 / n1 + 1 / n2));
+			const df = Math.max(2, totalN - 2);
+			const ncp = deltaLog2 / Math.max(1e-12, seDiff);
+			const tCrit = studentTQuantile(1 - alpha / 2, df);
+			const pwr = Math.min(1, Math.max(0, 1 - nonCentralTCdf(tCrit, df, ncp) + nonCentralTCdf(-tCrit, df, ncp)));
+			const intraTissueIcc = sdBio * sdBio / Math.max(1e-9, sdBio * sdBio + sdFov * sdFov);
+			return {
+				power: pwr,
+				n1,
+				n2,
+				totalN,
+				effectSize: Number(pi.toFixed(4)),
+				effectLabelEn: "Niche Frequency π",
+				effectLabelZh: "空间生态位占比 π",
+				extraMetrics: {
+					spatialFoldChange: fc,
+					totalFovsImaged: totalN * mFov,
+					totalSegmentedCells: Math.round(totalN * mFov * cFov),
+					specimenEffectiveSdLog2: Number(Math.sqrt(specimenVarLog2).toFixed(4)),
+					impliedSpatialIcc: Number(intraTissueIcc.toFixed(3))
+				}
+			};
+		},
+		generateReport: (row, lang) => {
+			const p = row.params;
+			const m = row.extraMetrics ?? {};
+			if (String(p.designMode ?? "scopit_rare_subpop") === "scopit_rare_subpop") {
+				if (lang === "zh") return `依据 SCOPIT 单细胞/空间图谱稀有亚群精确多项分布捕获模型（Davis, Gao & Navin 2019, BMC Bioinformatics），为同时捕获 K = ${p.numRarePopulationsK} 类各占比 π = ${(Number(p.rareFreqPi) * 100).toFixed(2)}% 的稀有细胞亚群、且每类至少获得 c_min = ${p.minCellsCapture} 个高质量细胞，共需测序 N = ${row.totalN} 个有效单细胞（每类亚群预期捕获 ${m.expectedCellsPerSubpop} 个细胞），联合捕获成功概率达 ${(row.achievedPower * 100).toFixed(2)}%。${row.dropoutRate > 0 ? `计入 ${(row.dropoutRate * 100).toFixed(1)}% 双细胞与质控过滤损耗后，建议上机捕获至少 ${row.dropoutAdjustedN} 个细胞。` : ""}`;
+				return `According to the exact SCOPIT multinomial rare-subpopulation model (Davis, Gao & Navin 2019, BMC Bioinformatics), jointly capturing at least c_min = ${p.minCellsCapture} cells from each of K = ${p.numRarePopulationsK} rare cell population(s) present at frequency π = ${(Number(p.rareFreqPi) * 100).toFixed(2)}% requires N = ${row.totalN} quality-filtered cells (expected ${m.expectedCellsPerSubpop} cells per rare population), achieving a ${(row.achievedPower * 100).toFixed(2)}% joint discovery probability.${row.dropoutRate > 0 ? ` Accounting for ${(row.dropoutRate * 100).toFixed(1)}% doublet/QC filtering loss requires profiling ${row.dropoutAdjustedN} raw cells.` : ""}`;
+			}
+			if (lang === "zh") return `依据空间组学多视野分级采样把握度框架（Baker et al. 2023, Nature Methods），每例组织标本扫描 m_fov = ${p.fovsPerSpecimen} 个视野（每视野 ${p.cellsPerFov} 个细胞，目标空间生态位占比 π = ${(Number(p.rareFreqPi) * 100).toFixed(2)}%），在患者间生物标准差 σ_bio = ${p.sdPatientSpatial}、切片内视野空间异质性 σ_fov = ${p.sdWithinTissueFov}（标本汇总有效 log₂ SD = ${m.specimenEffectiveSdLog2}）下，检出 FC = ${p.spatialLog2Fc} 倍空间富集差异（双侧 α = ${row.alpha}）需每组 n₁ = ${row.n1}、n₂ = ${row.n2} 例独立患者标本（总 N = ${row.totalN} 例标本，累计扫描 ${m.totalFovsImaged} 个 FOV、约 ${m.totalSegmentedCells} 个空间细胞），可达把握度 ${(row.achievedPower * 100).toFixed(2)}%。`;
+			return `Following the multi-level spatial omics FOV sampling framework (Baker et al. 2023, Nature Methods) imaging m_fov = ${p.fovsPerSpecimen} FOVs per tissue specimen (${p.cellsPerFov} cells/FOV; target niche frequency π = ${(Number(p.rareFreqPi) * 100).toFixed(2)}%) with between-patient SD σ_bio = ${p.sdPatientSpatial} and within-tissue FOV SD σ_fov = ${p.sdWithinTissueFov} (effective specimen log₂ SD = ${m.specimenEffectiveSdLog2}), detecting a spatial enrichment fold-change of FC = ${p.spatialLog2Fc} at two-sided α = ${row.alpha} requires n₁ = ${row.n1} and n₂ = ${row.n2} independent biological specimens (Total N = ${row.totalN} specimens, ${m.totalFovsImaged} total FOVs, ~${m.totalSegmentedCells} segmented cells) for ${(row.achievedPower * 100).toFixed(2)}% power.`;
+		},
+		generateRCode: (row) => {
+			const p = row.params;
+			if (String(p.designMode ?? "scopit_rare_subpop") === "scopit_rare_subpop") return `# R Verification: SCOPIT Rare Cell-Subpopulation Capture Probability (Davis et al. 2019)
+N_cells <- ${row.totalN}
+pi_rare <- ${p.rareFreqPi}
+c_min <- ${p.minCellsCapture}
+K_pop <- ${p.numRarePopulationsK}
+if (K_pop == 1) {
+  prob <- pbinom(c_min - 1, size = N_cells, prob = pi_rare, lower.tail = FALSE)
+} else {
+  set.seed(20261231)
+  draws <- rmultinom(50000, size = N_cells, prob = c(rep(pi_rare, K_pop), 1 - K_pop * pi_rare))
+  prob <- mean(apply(draws[1:K_pop, , drop = FALSE] >= c_min, 2, all))
+}
+cat(sprintf("SCOPIT Joint Capture Probability (N=%d cells, K=%d): %.5f\\n", N_cells, K_pop, prob))`;
+			const m = row.extraMetrics ?? {};
+			return `# R Verification: Multi-Specimen Spatial Omics FOV Power (Baker et al. 2023)
+n1 <- ${row.n1}; n2 <- ${row.n2}; df <- n1 + n2 - 2
+delta_log2 <- abs(log2(${p.spatialLog2Fc}))
+sd_spec <- ${m.specimenEffectiveSdLog2}
+se <- sd_spec * sqrt(1 / n1 + 1 / n2)
+t_crit <- qt(1 - ${row.alpha} / 2, df = df)
+pwr <- 1 - pt(t_crit, df = df, ncp = delta_log2 / se) + pt(-t_crit, df = df, ncp = delta_log2 / se)
+cat(sprintf("Spatial FOV Specimen-Level Power (N=%d specimens, %d FOVs): %.5f\\n", n1 + n2, (n1 + n2) * ${p.fovsPerSpecimen}, pwr))`;
+		},
+		generatePythonCode: (row) => {
+			const p = row.params;
+			if (String(p.designMode ?? "scopit_rare_subpop") === "scopit_rare_subpop") return `# Python (SciPy) Verification: SCOPIT Rare Subpopulation Capture (Davis et al. 2019)
+import numpy as np
+from scipy.stats import binom
+
+N_cells, pi_rare, c_min, K_pop = ${row.totalN}, ${p.rareFreqPi}, ${p.minCellsCapture}, ${p.numRarePopulationsK}
+if K_pop == 1:
+    prob = 1.0 - binom.cdf(c_min - 1, N_cells, pi_rare)
+else:
+    rng = np.random.default_rng(20261231)
+    probs = [pi_rare] * K_pop + [1.0 - K_pop * pi_rare]
+    draws = rng.multinomial(N_cells, probs, size=50000)
+    prob = float(np.mean(np.all(draws[:, :K_pop] >= c_min, axis=1)))
+print(f"SCOPIT Joint Capture Probability: {prob:.5f}")`;
+			const m = row.extraMetrics ?? {};
+			return `# Python (SciPy) Verification: Spatial Omics Multi-FOV Power (Baker et al. 2023)
+import numpy as np
+from scipy.stats import t, nct
+
+n1, n2 = ${row.n1}, ${row.n2}
+df = n1 + n2 - 2
+delta_log2 = abs(np.log2(${p.spatialLog2Fc}))
+ncp = delta_log2 / (${m.specimenEffectiveSdLog2} * np.sqrt(1 / n1 + 1 / n2))
+t_crit = t.ppf(1 - ${row.alpha} / 2, df)
+pwr = 1 - nct.cdf(t_crit, df, ncp) + nct.cdf(-t_crit, df, ncp)
+print(f"Spatial FOV Achieved Power: {pwr:.5f}")`;
+		},
+		references: [{
+			authors: "Davis A, Gao R, Navin NE",
+			year: 2019,
+			title: "SCOPIT: sample size calculations for single-cell sequencing experiments",
+			journal: "BMC Bioinformatics 20:566"
+		}, {
+			authors: "Baker EAG, Schapiro D, Dumitrascu B, Vickovic S, Regev A",
+			year: 2023,
+			title: "In silico tissue generation and power analysis for spatial omics",
+			journal: "Nature Methods 20(3):424-431"
+		}]
+	},
+	{
+		id: "ewas-methylation-power",
+		categoryId: "domain-omics-genetics",
+		nameEn: "Epigenome-Wide Association Study (EWAS) DNA Methylation Array Power (EPICv2 / 450K)",
+		nameZh: "表观基因组关联研究（EWAS）DNA 甲基化芯片样本量与把握度（EPICv2 / 450K）",
+		summaryEn: "Power and sample size for Illumina EPIC / EPICv2 (~935K CpGs, α = 9×10⁻⁸) and 450K (α = 2.4×10⁻⁷) case-control or paired/twin longitudinal EWAS using CpG β-value difference (Δβ), baseline methylation β₀ → M-value mapping, technical bead noise, and cell-composition covariate adjustment.",
+		summaryZh: "面向 Illumina EPIC / EPICv2（α = 9×10⁻⁸）与 450K（α = 2.4×10⁻⁷）DNA 甲基化芯片的病例对照及配对/双生子纵向 EWAS 设计：纳入基线甲基化水平 β₀、甲基化率差值 Δβ（同步换算对数比 M 值变化 ΔM）、技术测量噪声与细胞组分去卷积协变量自由度损耗。",
+		formulaLatex: "\\delta_{\\text{EWAS}} = \\frac{|\\Delta\\beta|}{\\sqrt{\\sigma_{\\beta}^2 + \\sigma_{\\text{tech}}^2}} \\sqrt{\\frac{n_1 n_2}{n_1 + n_2}(1 - R_{X,\\text{cell}}^2)}, \\quad M = \\log_2\\!\\left(\\frac{\\beta}{1-\\beta}\\right), \\quad t_{\\nu}(\\delta_{\\text{EWAS}})",
+		supportedTargets: [
+			"sample_size",
+			"power",
+			"effect_size"
+		],
+		effectParamKey: "deltaBeta",
+		effectSearchBounds: () => [.002, .45],
+		minN1: 5,
+		parameters: [
+			{
+				key: "ewasDesign",
+				labelEn: "EWAS Cohort Structure",
+				labelZh: "EWAS 队列设计结构",
+				hintEn: "Independent case-control / two-group EWAS or paired longitudinal / discordant MZ twin EWAS",
+				hintZh: "独立两样本病例对照 EWAS，或配对纵向随访 / 同卵双生子不一致性（MZ Twin）EWAS",
+				type: "select",
+				defaultValue: "case_control_beta",
+				options: [{
+					value: "case_control_beta",
+					labelEn: "Case-Control / Two-Group EWAS with Cell-Composition Adjustment (Mansell et al. 2019)",
+					labelZh: "独立病例对照 EWAS（含细胞组分反卷积协变量校正 · Mansell 2019）"
+				}, {
+					value: "paired_longitudinal_beta",
+					labelEn: "Paired Pre-Post / Discordant Monozygotic Twin EWAS (Tsai & Bell 2015)",
+					labelZh: "配对纵向干预前后 / 同卵双生子 EWAS（Tsai & Bell 2015）"
+				}]
+			},
+			{
+				key: "power",
+				labelEn: "Target Statistical Power (1 - β)",
+				labelZh: "目标统计把握度 (1 - β)",
+				hintEn: "0.80 or 0.90 (supports multi-grid e.g. 0.80, 0.90)",
+				hintZh: "常用 0.80 或 0.90",
+				type: "number",
+				defaultValue: .8,
+				min: .4,
+				max: .999,
+				step: .05,
+				allowGrid: true,
+				hideWhenTarget: "power"
+			},
+			{
+				key: "alpha",
+				labelEn: "Epigenome-Wide Significance Threshold (α)",
+				labelZh: "全表观基因组显著性阈值 (α)",
+				hintEn: "9e-8 for EPIC/EPICv2 (Mansell 2019), 2.4e-7 for 450K (Saffari 2018), or 0.05 for single candidate CpG",
+				hintZh: "EPIC/EPICv2 全基因组标准为 9e-8（Mansell 2019），450K 标准为 2.4e-7（Saffari 2018），候选位点验证为 0.05",
+				type: "number",
+				defaultValue: 9e-8,
+				min: 1e-10,
+				max: .5,
+				step: 1e-7,
+				allowGrid: true
+			},
+			{
+				key: "deltaBeta",
+				labelEn: "Target Methylation Difference |Δβ| (0–1 Proportion Scale)",
+				labelZh: "目标甲基化水平差值 |Δβ|（0~1 比例尺度）",
+				hintEn: "e.g. 0.02 (2% subtle environmental shift), 0.05 (5% moderate EWAS hit), 0.10 (10% strong DMR)",
+				hintZh: "如 0.02（2% 复杂性状微效位点）、0.05（5% 中等差异位点）、0.10（10% 强效应甲基化位点）",
+				type: "number",
+				defaultValue: .05,
+				min: .001,
+				max: .6,
+				step: .01,
+				allowGrid: true,
+				hideWhenTarget: "effect_size"
+			},
+			{
+				key: "baselineBeta0",
+				labelEn: "Baseline CpG Methylation Proportion (β₀)",
+				labelZh: "对照组基线 CpG 甲基化比例 (β₀)",
+				hintEn: "Determines corresponding logit M-value shift ΔM (intermediate CpGs have β₀ ≈ 0.30–0.60)",
+				hintZh: "用于换算对数比 M 值效应 ΔM（启动子低甲基化约 0.10~0.20，增强子中等甲基化约 0.40~0.60）",
+				type: "number",
+				defaultValue: .5,
+				min: .01,
+				max: .95,
+				step: .05
+			},
+			{
+				key: "sdBiologicalBeta",
+				labelEn: "Inter-Individual Biological CpG SD (σ_β)",
+				labelZh: "个体间 CpG 甲基化生物学标准差 (σ_β)",
+				hintEn: "Empirical EPIC median across variable probes is ~0.04–0.08 (Mansell et al. 2019)",
+				hintZh: "EPIC 芯片可变探针人群标准差中位数约为 0.04~0.08（Mansell et al. 2019）",
+				type: "number",
+				defaultValue: .06,
+				min: .005,
+				max: .35,
+				step: .005,
+				allowGrid: true
+			},
+			{
+				key: "sdTechnicalBeta",
+				labelEn: "Bisulfite / Array Technical Measurement SD (σ_tech)",
+				labelZh: "亚硫酸盐转化与芯片技术测量标准差 (σ_tech)",
+				hintEn: "Illumina BeadChip technical replicate SD is typically 0.010–0.015 (0 if σ_β is total observed SD)",
+				hintZh: "芯片技术重复误差通常为 0.010~0.015（若 σ_β 已是观测总标准差可填 0）",
+				type: "number",
+				defaultValue: .015,
+				min: 0,
+				max: .15,
+				step: .005
+			},
+			{
+				key: "cellCovariateCount",
+				labelEn: "Adjusted Covariates (Houseman Cell Fractions, Batch, Age/Sex)",
+				labelZh: "回归模型校正协变量个数（细胞比例、批次、年龄性别等）",
+				hintEn: "e.g. 6 leukocyte fractions + age + sex + batch = 8–10 covariates",
+				hintZh: "如全血 6 类白细胞比例（Houseman/EpiDISH）+ 年龄 + 性别 + 批次 ≈ 8~10 个协变量",
+				type: "number",
+				defaultValue: 8,
+				min: 0,
+				max: 50,
+				step: 1
+			},
+			{
+				key: "r2ExposureCellComp",
+				labelEn: "Exposure Collinearity with Cell Composition & Covariates (R²_X,cov)",
+				labelZh: "疾病/暴露与细胞组分及协变量的共线性决定系数 (R²_X,cov)",
+				hintEn: "0 if orthogonal; 0.10–0.25 when disease shifts blood/tissue cell proportions (inflates variance by 1/(1-R²))",
+				hintZh: "炎症/肿瘤常伴随白细胞或基质比例改变（如 R² = 0.15 将带来 1/(1-R²) 方差膨胀）",
+				type: "number",
+				defaultValue: .1,
+				min: 0,
+				max: .85,
+				step: .05,
+				visibleWhen: (v) => String(v.ewasDesign ?? "case_control_beta") === "case_control_beta"
+			},
+			{
+				key: "pairedCorrelationRho",
+				labelEn: "Within-Pair / Longitudinal CpG Methylation Correlation (ρ)",
+				labelZh: "配对样本 / 同卵双生子间 CpG 甲基化相关系数 (ρ)",
+				hintEn: "Typically 0.50–0.80 for longitudinal blood or MZ twin pairs (Tsai & Bell 2015)",
+				hintZh: "纵向随访或同卵双生子对内相关性通常为 0.50~0.80（ρ 越高配对省样本效应越显著）",
+				type: "number",
+				defaultValue: .65,
+				min: 0,
+				max: .98,
+				step: .05,
+				allowGrid: true,
+				visibleWhen: (v) => String(v.ewasDesign ?? "case_control_beta") === "paired_longitudinal_beta"
+			},
+			{
+				key: "allocationRatio",
+				labelEn: "Control-to-Case Ratio (k = n₂ / n₁)",
+				labelZh: "对照与病例样本分配比 (k = n₂ / n₁)",
+				hintEn: "1.0 for 1:1 case-control EWAS",
+				hintZh: "1.0 为 1:1 均衡病例对照设计",
+				type: "number",
+				defaultValue: 1,
+				min: .2,
+				max: 10,
+				step: .1,
+				visibleWhen: (v) => String(v.ewasDesign ?? "case_control_beta") === "case_control_beta"
+			},
+			{
+				key: "n1",
+				labelEn: "Cases in Group 1 (Case-Control) or Number of Pairs (Paired EWAS)",
+				labelZh: "病例组样本数 n₁（病例对照）或配对对数（配对/双生子 EWAS）",
+				hintEn: "Group 1 cases or total discordant pairs when solving for Power or MDES",
+				hintZh: "求解把握度或最小可检出 Δβ 时的病例数或双生子/前后配对数",
+				type: "number",
+				defaultValue: 180,
+				min: 5,
+				max: 1e5,
+				step: 10,
+				allowGrid: true,
+				hideWhenTarget: "sample_size"
+			},
+			{
+				key: "dropoutRate",
+				labelEn: "Bisulfite Conversion / Array QC Exclusion Rate",
+				labelZh: "芯片质控不合格 / 性别错配剔除率",
+				hintEn: "0 to 0.30 (typically 0.03–0.05 for MethylationEPIC QC)",
+				hintZh: "甲基化芯片质控（检出 p 值、亚硫酸盐转化效率）常见剔除率约 3%~5%",
+				type: "number",
+				defaultValue: 0,
+				min: 0,
+				max: .4,
+				step: .02
+			}
+		],
+		evaluatePower: (n1Input, params) => {
+			const mode = String(params.ewasDesign ?? "case_control_beta");
+			const alpha = Math.min(.5, Math.max(1e-12, Number(params.alpha ?? 9e-8)));
+			const dBeta = Math.max(1e-5, Number(params.deltaBeta ?? .05));
+			const beta0 = Math.min(.98, Math.max(.01, Number(params.baselineBeta0 ?? .5)));
+			const beta1 = Math.min(.999, Math.max(.001, beta0 + dBeta <= .995 ? beta0 + dBeta : beta0 - dBeta));
+			const mVal0 = Math.log2(beta0 / (1 - beta0));
+			const mVal1 = Math.log2(beta1 / (1 - beta1));
+			const deltaM = Math.abs(mVal1 - mVal0);
+			const sdBio = Math.max(1e-4, Number(params.sdBiologicalBeta ?? .06));
+			const sdTech = Math.max(0, Number(params.sdTechnicalBeta ?? .015));
+			const qCov = Math.max(0, Math.round(Number(params.cellCovariateCount ?? 8)));
+			if (mode === "paired_longitudinal_beta") {
+				const nPairs = Math.max(5, Math.round(n1Input));
+				const rho = Math.min(.99, Math.max(0, Number(params.pairedCorrelationRho ?? .65)));
+				const sdDiff = Math.sqrt(2 * (1 - rho) * sdBio * sdBio + 2 * sdTech * sdTech);
+				const df = Math.max(2, nPairs - 1 - Math.min(nPairs - 3, Math.floor(qCov / 2)));
+				const ncp = dBeta * Math.sqrt(nPairs) / Math.max(1e-12, sdDiff);
+				const tCrit = studentTQuantile(1 - alpha / 2, df);
+				return {
+					power: Math.min(1, Math.max(0, 1 - nonCentralTCdf(tCrit, df, ncp) + nonCentralTCdf(-tCrit, df, ncp))),
+					n1: nPairs,
+					totalN: nPairs * 2,
+					effectSize: Number(dBeta.toFixed(4)),
+					effectLabelEn: "Methylation |Δβ|",
+					effectLabelZh: "甲基化差值 |Δβ|",
+					extraMetrics: {
+						numberOfPairs: nPairs,
+						arraysRequired: nPairs * 2,
+						equivalentDeltaM: Number(deltaM.toFixed(4)),
+						pairedDiffSdBeta: Number(sdDiff.toFixed(4)),
+						degreesOfFreedom: df
+					}
+				};
+			}
+			const n1 = Math.max(5, Math.round(n1Input));
+			const ratio = Math.max(.1, Number(params.allocationRatio ?? 1));
+			const n2 = Math.max(5, Math.ceil(n1 * ratio));
+			const totalN = n1 + n2;
+			const r2Cov = Math.min(.9, Math.max(0, Number(params.r2ExposureCellComp ?? .1)));
+			const sdTot = Math.sqrt(sdBio * sdBio + sdTech * sdTech);
+			const df = Math.max(2, totalN - 2 - Math.min(totalN - 4, qCov));
+			const effN = n1 * n2 / totalN * (1 - r2Cov);
+			const ncp = dBeta / Math.max(1e-12, sdTot) * Math.sqrt(Math.max(1e-9, effN));
+			const tCrit = studentTQuantile(1 - alpha / 2, df);
+			return {
+				power: Math.min(1, Math.max(0, 1 - nonCentralTCdf(tCrit, df, ncp) + nonCentralTCdf(-tCrit, df, ncp))),
+				n1,
+				n2,
+				totalN,
+				effectSize: Number(dBeta.toFixed(4)),
+				effectLabelEn: "Methylation |Δβ|",
+				effectLabelZh: "甲基化差值 |Δβ|",
+				extraMetrics: {
+					equivalentDeltaM: Number(deltaM.toFixed(4)),
+					standardizedCohenD: Number((dBeta / sdTot).toFixed(4)),
+					totalObservedSdBeta: Number(sdTot.toFixed(4)),
+					cellCompVif: Number((1 / (1 - r2Cov)).toFixed(3)),
+					degreesOfFreedom: df
+				}
+			};
+		},
+		generateReport: (row, lang) => {
+			const p = row.params;
+			const m = row.extraMetrics ?? {};
+			const isPaired = String(p.ewasDesign ?? "case_control_beta") === "paired_longitudinal_beta";
+			if (lang === "zh") return isPaired ? `依据配对/双生子表观基因组关联研究（EWAS）效能模型（Tsai & Bell 2015, Int J Epidemiol），针对基线甲基化 β₀ = ${p.baselineBeta0}、目标甲基化差值 |Δβ| = ${row.effectSize}（等效 M 值变化 |ΔM| = ${m.equivalentDeltaM}），在个体生物标准差 σ_β = ${p.sdBiologicalBeta}、配对内相关性 ρ = ${p.pairedCorrelationRho}、技术噪声 σ_tech = ${p.sdTechnicalBeta}（配对差值 SD = ${m.pairedDiffSdBeta}）及显著性阈值 α = ${row.alpha} 下，共需 n = ${row.n1} 对配对样本（总计 ${row.totalN} 张甲基化芯片），统计把握度达 ${(row.achievedPower * 100).toFixed(2)}%。` : `依据全表观基因组关联研究（EWAS）芯片统计效能框架（Mansell et al. 2019, BMC Genomics），在基线甲基化 β₀ = ${p.baselineBeta0}、个体生物标准差 σ_β = ${p.sdBiologicalBeta}、技术测量标准差 σ_tech = ${p.sdTechnicalBeta}（总观测 SD = ${m.totalObservedSdBeta}）下，校正 ${p.cellCovariateCount} 个协变量（细胞组分与暴露共线性 R² = ${p.r2ExposureCellComp}，方差膨胀因子 VIF = ${m.cellCompVif}），在全基因组显著性阈值 α = ${row.alpha} 下检出 |Δβ| = ${row.effectSize}（|ΔM| = ${m.equivalentDeltaM}，标准化效应 d = ${m.standardizedCohenD}）需病例 n₁ = ${row.n1} 例、对照 n₂ = ${row.n2} 例（总样本 N = ${row.totalN}），把握度为 ${(row.achievedPower * 100).toFixed(2)}%。`;
+			return isPaired ? `Following the paired/twin EWAS design framework (Tsai & Bell 2015, Int J Epidemiol) at baseline methylation β₀ = ${p.baselineBeta0}, biological SD σ_β = ${p.sdBiologicalBeta}, within-pair correlation ρ = ${p.pairedCorrelationRho}, and technical SD σ_tech = ${p.sdTechnicalBeta} (paired difference SD = ${m.pairedDiffSdBeta}), detecting |Δβ| = ${row.effectSize} (|ΔM| = ${m.equivalentDeltaM}) at α = ${row.alpha} requires ${row.n1} matched pairs (${row.totalN} total arrays), achieving ${(row.achievedPower * 100).toFixed(2)}% power.` : `Using the Illumina MethylationEPIC EWAS linear model framework (Mansell et al. 2019, BMC Genomics) at baseline methylation β₀ = ${p.baselineBeta0}, biological SD σ_β = ${p.sdBiologicalBeta}, technical SD σ_tech = ${p.sdTechnicalBeta} (total CpG SD = ${m.totalObservedSdBeta}), and adjusting for ${p.cellCovariateCount} cell-composition/batch covariates (collinearity R² = ${p.r2ExposureCellComp}, VIF = ${m.cellCompVif}), detecting |Δβ| = ${row.effectSize} (|ΔM| = ${m.equivalentDeltaM}, Cohen's d = ${m.standardizedCohenD}) at epigenome-wide α = ${row.alpha} requires n₁ = ${row.n1} cases and n₂ = ${row.n2} controls (Total N = ${row.totalN}), achieving ${(row.achievedPower * 100).toFixed(2)}% power.`;
+		},
+		generateRCode: (row) => {
+			const p = row.params;
+			const m = row.extraMetrics ?? {};
+			if (String(p.ewasDesign ?? "case_control_beta") === "paired_longitudinal_beta") return `# R Verification: Paired / Twin EWAS Methylation Power (Tsai & Bell 2015)
+n_pairs <- ${row.n1}
+delta_beta <- ${row.effectSize}
+sd_diff <- ${m.pairedDiffSdBeta}
+df <- ${m.degreesOfFreedom}
+alpha <- ${row.alpha}
+t_crit <- qt(1 - alpha / 2, df = df)
+ncp <- delta_beta * sqrt(n_pairs) / sd_diff
+pwr <- 1 - pt(t_crit, df = df, ncp = ncp) + pt(-t_crit, df = df, ncp = ncp)
+cat(sprintf("Paired EWAS Power (%d pairs, %d arrays): %.5f\\n", n_pairs, 2 * n_pairs, pwr))`;
+			return `# R Verification: Case-Control EPIC/450K EWAS Power (Mansell et al. 2019)
+n1 <- ${row.n1}; n2 <- ${row.n2}; N <- n1 + n2
+delta_beta <- ${row.effectSize}
+sd_tot <- ${m.totalObservedSdBeta}
+r2_cov <- ${p.r2ExposureCellComp}
+df <- ${m.degreesOfFreedom}
+alpha <- ${row.alpha}
+ncp <- (delta_beta / sd_tot) * sqrt((n1 * n2 / N) * (1 - r2_cov))
+t_crit <- qt(1 - alpha / 2, df = df)
+pwr <- 1 - pt(t_crit, df = df, ncp = ncp) + pt(-t_crit, df = df, ncp = ncp)
+cat(sprintf("Case-Control EWAS Power (N=%d, alpha=%.2e): %.5f\\n", N, alpha, pwr))`;
+		},
+		generatePythonCode: (row) => {
+			const p = row.params;
+			const m = row.extraMetrics ?? {};
+			const isPaired = String(p.ewasDesign ?? "case_control_beta") === "paired_longitudinal_beta";
+			return `# Python (SciPy) Verification: EWAS DNA Methylation Power
+import numpy as np
+from scipy.stats import t, nct
+
+alpha = ${row.alpha}
+df = ${m.degreesOfFreedom}
+ncp = ${isPaired ? `${row.effectSize} * np.sqrt(${row.n1}) / ${m.pairedDiffSdBeta}` : `(${row.effectSize} / ${m.totalObservedSdBeta}) * np.sqrt((${row.n1} * ${row.n2} / ${row.totalN}) * (1 - ${p.r2ExposureCellComp}))`}
+t_crit = t.ppf(1 - alpha / 2, df)
+pwr = 1 - nct.cdf(t_crit, df, ncp) + nct.cdf(-t_crit, df, ncp)
+print(f"EWAS Achieved Power: {pwr:.5f}")`;
+		},
+		references: [
+			{
+				authors: "Mansell G, Gorrie-Stone TJ, Bao Y, Kumari M, Schalkwyk LS, Mill J, Hannon E",
+				year: 2019,
+				title: "Guidance for DNA methylation studies: statistical insights from the Illumina EPIC array",
+				journal: "BMC Genomics 20:366"
+			},
+			{
+				authors: "Tsai PC, Bell JT",
+				year: 2015,
+				title: "Power and sample size estimation for epigenome-wide association scans to detect differential DNA methylation",
+				journal: "International Journal of Epidemiology 44(4):1429-1441"
+			},
+			{
+				authors: "Graw S, Henn R, Thompson JA, Koestler DC",
+				year: 2019,
+				title: "pwrEWAS: a user-friendly tool for comprehensive power estimation for epigenome-wide association studies (EWAS)",
+				journal: "BMC Bioinformatics 20:218"
+			}
+		]
+	},
+	{
+		id: "greml-prs-heritability",
+		categoryId: "domain-omics-genetics",
+		nameEn: "SNP-Heritability (GCTA-GREML) & Polygenic Risk Score Target Power (Visscher 2014 / AVENGEME)",
+		nameZh: "SNP 遗传度估计（GCTA-GREML）与多基因风险评分（PRS）目标队列把握度（Visscher 2014 / Dudbridge 2013）",
+		summaryEn: "Exact sampling-variance power for GCTA-GREML SNP-heritability in unrelated quantitative or ascertained case-control cohorts on the liability scale (Visscher et al. 2014 PLOS Genetics) and out-of-sample Polygenic Risk Score (PRS) prediction power from finite discovery GWAS training cohorts (Dudbridge 2013 AVENGEME).",
+		summaryZh: "精确实现无关个体全基因组关系矩阵（GRM）的 GCTA-GREML 数量性状与病例对照易感性尺度（Liability Scale）SNP 遗传度检验把握度（Visscher et al. 2014 PLOS Genetics），以及给定发现集 GWAS 样本量与有效独立位点数下多基因风险评分（PRS）在独立验证队列中的预测解释度 R² 与检出把握度（Dudbridge 2013 AVENGEME）。",
+		formulaLatex: "\\operatorname{Var}(\\hat{h}_{\\text{SNP}}^2) = \\frac{2}{N^2 v_G}, \\quad \\operatorname{Var}(\\hat{h}_L^2) = \\frac{2 K^4(1-K)^4}{N^2 v_G z_K^4 P^2(1-P)^2}, \\quad R_{\\text{PRS}}^2 = \\frac{h_{\\text{SNP}}^4}{h_{\\text{SNP}}^2 + M_{\\text{eff}} / N_{\\text{train}}}",
+		supportedTargets: [
+			"sample_size",
+			"power",
+			"effect_size"
+		],
+		effectParamKey: "h2Snp",
+		effectSearchBounds: () => [.01, .95],
+		minN1: 30,
+		parameters: [
+			{
+				key: "geneticMethod",
+				labelEn: "Polygenic Architecture & Estimation Objective",
+				labelZh: "多基因遗传结构与统计推断目标",
+				hintEn: "GCTA-GREML quantitative h²_SNP, case-control liability h²_L, or PRS target-cohort validation (AVENGEME)",
+				hintZh: "数量性状 GREML 遗传度、病例对照易感性尺度 GREML 遗传度，或 PRS 多基因风险评分验证队列样本量",
+				type: "select",
+				defaultValue: "greml_quantitative",
+				options: [
+					{
+						value: "greml_quantitative",
+						labelEn: "GCTA-GREML Quantitative Trait SNP-Heritability (Visscher et al. 2014)",
+						labelZh: "GCTA-GREML 数量性状 SNP 遗传度检验 (Visscher 2014)"
+					},
+					{
+						value: "greml_case_control",
+						labelEn: "GCTA-GREML Case-Control Liability-Scale SNP-Heritability (Lee 2011 / Visscher 2014)",
+						labelZh: "GCTA-GREML 病例对照易感性尺度遗传度 h²_L (Visscher 2014)"
+					},
+					{
+						value: "prs_target_avengeme",
+						labelEn: "Polygenic Risk Score (PRS) Target-Cohort Validation Power (Dudbridge 2013 AVENGEME)",
+						labelZh: "多基因风险评分 (PRS) 独立目标验证队列把握度 (Dudbridge 2013)"
+					}
+				]
+			},
+			{
+				key: "power",
+				labelEn: "Target Statistical Power (1 - β)",
+				labelZh: "目标统计把握度 (1 - β)",
+				hintEn: "0.80 or 0.90 (supports multi-grid e.g. 0.80, 0.90)",
+				hintZh: "常用 0.80 或 0.90",
+				type: "number",
+				defaultValue: .8,
+				min: .4,
+				max: .999,
+				step: .05,
+				allowGrid: true,
+				hideWhenTarget: "power"
+			},
+			{
+				key: "alpha",
+				labelEn: "Type-I Error Alpha (α)",
+				labelZh: "显著性检验水准 (α)",
+				hintEn: "0.05 standard (or Bonferroni-corrected across multiple traits/thresholds)",
+				hintZh: "单性状检验常取 0.05；多表型 PRS 筛查可设为 Bonferroni 校正阈值",
+				type: "number",
+				defaultValue: .05,
+				min: 1e-8,
+				max: .5,
+				step: .01,
+				allowGrid: true
+			},
+			{
+				key: "h2Snp",
+				labelEn: "True SNP-Heritability (h²_SNP or Liability h²_L)",
+				labelZh: "真实常见变异 SNP 遗传度 (h²_SNP 或易感性尺度 h²_L)",
+				hintEn: "Proportion of phenotypic/liability variance tagged by genome-wide SNPs (typically 0.10 to 0.50)",
+				hintZh: "全基因组 SNP 可解释的表型或疾病易感性方差比例（常见复杂性状约 0.10~0.50；支持网格）",
+				type: "number",
+				defaultValue: .2,
+				min: .005,
+				max: .95,
+				step: .05,
+				allowGrid: true,
+				hideWhenTarget: "effect_size"
+			},
+			{
+				key: "varGrmOffDiag",
+				labelEn: "Off-Diagonal GRM Relatedness Variance (v_G)",
+				labelZh: "无关个体全基因组关系矩阵非对角线元素方差 (v_G)",
+				hintEn: "2e-5 is the empirical human autosome benchmark across unrelated individuals (Visscher et al. 2014)",
+				hintZh: "人类常染色体无关个体标准经验值为 2e-5（对应约 50,000 个独立染色体片段，Visscher 2014）",
+				type: "number",
+				defaultValue: 2e-5,
+				min: 1e-6,
+				max: .001,
+				step: 1e-6,
+				visibleWhen: (v) => String(v.geneticMethod ?? "greml_quantitative") !== "prs_target_avengeme"
+			},
+			{
+				key: "prevalenceK",
+				labelEn: "Population Disease Lifetime Risk / Prevalence (K)",
+				labelZh: "人群疾病患病率 / 终身发病风险 (K)",
+				hintEn: "e.g. 0.01 for schizophrenia, 0.05 for T2D/CAD, 0.15 for depression (0 = quantitative target in PRS mode)",
+				hintZh: "如精神分裂症 0.01、冠心病/糖尿病 0.05（PRS 模式下若目标表型为连续变量请填 0）",
+				type: "number",
+				defaultValue: .05,
+				min: 0,
+				max: .5,
+				step: .01,
+				visibleWhen: (v) => String(v.geneticMethod ?? "greml_quantitative") !== "greml_quantitative"
+			},
+			{
+				key: "sampleCasePropP",
+				labelEn: "Case Proportion in Study Cohort (P = n_case / N)",
+				labelZh: "研究队列中的病例占比 (P = n_case / N)",
+				hintEn: "0.50 for 1:1 ascertained case-control study; equals K for unascertained biobank cohort",
+				hintZh: "1:1 病例对照抽样为 0.50；自然人群队列通常接近患病率 K",
+				type: "number",
+				defaultValue: .5,
+				min: .01,
+				max: .95,
+				step: .05,
+				visibleWhen: (v) => String(v.geneticMethod ?? "greml_quantitative") !== "greml_quantitative"
+			},
+			{
+				key: "discoveryTrainN",
+				labelEn: "Discovery GWAS Training Sample Size (N_train)",
+				labelZh: "发现集训练 GWAS 总样本量 (N_train)",
+				hintEn: "Sample size of external summary-statistics GWAS used to train PRS weights (e.g. 50,000 or 200,000)",
+				hintZh: "用于构建 PRS 权重的外部发现集 GWAS 样本量（如 50,000 或 200,000，支持网格对比）",
+				type: "number",
+				defaultValue: 1e5,
+				min: 500,
+				max: 5e6,
+				step: 1e4,
+				allowGrid: true,
+				visibleWhen: (v) => String(v.geneticMethod ?? "greml_quantitative") === "prs_target_avengeme"
+			},
+			{
+				key: "effectiveSnpsM",
+				labelEn: "Effective Independent Genome-Wide Markers (M_eff)",
+				labelZh: "全基因组等效独立遗传标记数 (M_eff)",
+				hintEn: "~50,000–60,000 independent LD blocks in human autosomes (Dudbridge 2013 / Daetwyler 2008)",
+				hintZh: "人类全基因组 LD 裁剪后等效独立片段数通常为 50,000~60,000（Dudbridge 2013）",
+				type: "number",
+				defaultValue: 6e4,
+				min: 100,
+				max: 1e6,
+				step: 5e3,
+				visibleWhen: (v) => String(v.geneticMethod ?? "greml_quantitative") === "prs_target_avengeme"
+			},
+			{
+				key: "causalFractionPi",
+				labelEn: "Effective Polygenic Sparsity / Shrinkage Factor (π_causal)",
+				labelZh: "多基因稀疏收缩有效比例 (π_causal)",
+				hintEn: "1.0 for unthresholded infinitesimal ridge PRS; 0.05–0.20 for Bayesian shrinkage (LDpred2 / PRS-CS) on sparse traits",
+				hintZh: "1.0 为全位点无穷小岭回归下界；贝叶斯稀疏收缩（PRS-CS / LDpred2）在稀疏性状下常取 0.05~0.25",
+				type: "number",
+				defaultValue: 1,
+				min: .005,
+				max: 1,
+				step: .05,
+				visibleWhen: (v) => String(v.geneticMethod ?? "greml_quantitative") === "prs_target_avengeme"
+			},
+			{
+				key: "n1",
+				labelEn: "Total Unrelated Individuals in Cohort (N)",
+				labelZh: "目标研究队列无关个体总样本量 (N)",
+				hintEn: "Total unrelated cohort size N when solving for Power or MDES",
+				hintZh: "求解把握度或最小可检出遗传度时的无关个体总样本量 N",
+				type: "number",
+				defaultValue: 5e3,
+				min: 30,
+				max: 2e6,
+				step: 100,
+				allowGrid: true,
+				hideWhenTarget: "sample_size"
+			},
+			{
+				key: "dropoutRate",
+				labelEn: "Cryptic Relatedness / Kinship Pruning Exclusion Rate",
+				labelZh: "隐性亲缘关系（GRM > 0.025）与基因型质控剔除率",
+				hintEn: "GCTA-GREML prunes pairs with GRM > 0.025 (typically removing 5%–10% of biobank samples)",
+				hintZh: "GREML 需剔除亲缘系数 > 0.025 的个体（生物样本库中常剔除 5%~10%）",
+				type: "number",
+				defaultValue: 0,
+				min: 0,
+				max: .5,
+				step: .05
+			}
+		],
+		evaluatePower: (n1Input, params) => {
+			const N = Math.max(30, Math.round(n1Input));
+			const method = String(params.geneticMethod ?? "greml_quantitative");
+			const alpha = Math.min(.5, Math.max(1e-12, Number(params.alpha ?? .05)));
+			const h2 = Math.min(.98, Math.max(1e-4, Number(params.h2Snp ?? .2)));
+			const critChi = chiSquareQuantile(1 - alpha, 1);
+			if (method === "greml_quantitative") {
+				const vG = Math.max(1e-8, Number(params.varGrmOffDiag ?? 2e-5));
+				const varH2 = 2 / (N * N * vG);
+				const seH2 = Math.sqrt(varH2);
+				const ncp = h2 * h2 / Math.max(1e-18, varH2);
+				return {
+					power: Math.min(1, Math.max(0, 1 - nonCentralChiSquareCdf(critChi, 1, ncp))),
+					n1: N,
+					totalN: N,
+					effectSize: Number(h2.toFixed(4)),
+					effectLabelEn: "SNP Heritability h²",
+					effectLabelZh: "SNP 遗传度 h²",
+					extraMetrics: {
+						expectedSeH2: Number(seH2.toFixed(4)),
+						nonCentralityLambda: Number(ncp.toFixed(3)),
+						effectiveSegmentsMeff: Math.round(1 / vG)
+					}
+				};
+			}
+			if (method === "greml_case_control") {
+				const vG = Math.max(1e-8, Number(params.varGrmOffDiag ?? 2e-5));
+				const K = Math.min(.49, Math.max(2e-4, Number(params.prevalenceK ?? .05)));
+				const P = Math.min(.95, Math.max(.01, Number(params.sampleCasePropP ?? .5)));
+				const threshT = normalQuantile(1 - K);
+				const zHeight = Math.max(1e-8, normalPdf(threshT));
+				const scaleFactor = K * (1 - K) / (zHeight * P * (1 - P));
+				const varH2L = 2 / (N * N * vG) * Math.pow(scaleFactor, 4);
+				const seH2L = Math.sqrt(varH2L);
+				const ncp = h2 * h2 / Math.max(1e-18, varH2L);
+				const pwr = Math.min(1, Math.max(0, 1 - nonCentralChiSquareCdf(critChi, 1, ncp)));
+				const nCases = Math.round(N * P);
+				return {
+					power: pwr,
+					n1: N,
+					totalN: N,
+					effectSize: Number(h2.toFixed(4)),
+					effectLabelEn: "Liability h²_L",
+					effectLabelZh: "易感性遗传度 h²_L",
+					extraMetrics: {
+						impliedCases: nCases,
+						impliedControls: N - nCases,
+						expectedSeH2Liability: Number(seH2L.toFixed(4)),
+						nonCentralityLambda: Number(ncp.toFixed(3))
+					}
+				};
+			}
+			const nTrain = Math.max(100, Number(params.discoveryTrainN ?? 1e5));
+			const effectiveNoiseRatio = Math.max(10, Number(params.effectiveSnpsM ?? 6e4)) * Math.min(1, Math.max(.001, Number(params.causalFractionPi ?? 1))) / nTrain;
+			const r2PrsLiability = h2 * h2 / Math.max(1e-9, h2 + effectiveNoiseRatio);
+			const K = Math.min(.49, Math.max(0, Number(params.prevalenceK ?? 0)));
+			const P = Math.min(.95, Math.max(.01, Number(params.sampleCasePropP ?? .5)));
+			let r2Observed = r2PrsLiability;
+			if (K >= 5e-4) {
+				const zK = Math.max(1e-8, normalPdf(normalQuantile(1 - K)));
+				const thetaObs = zK * zK * P * (1 - P) / (K * K * (1 - K) * (1 - K));
+				r2Observed = Math.min(.95, r2PrsLiability * thetaObs);
+			}
+			const ncp = N * (r2Observed / Math.max(1e-6, 1 - r2Observed));
+			const pwr = Math.min(1, Math.max(0, 1 - nonCentralChiSquareCdf(critChi, 1, ncp)));
+			const impliedAuc = K >= 5e-4 ? Number(normalCdf(Math.sqrt(r2PrsLiability / 2)).toFixed(4)) : void 0;
+			return {
+				power: pwr,
+				n1: N,
+				totalN: N,
+				effectSize: Number(h2.toFixed(4)),
+				effectLabelEn: "Trait h²_SNP",
+				effectLabelZh: "性状 h²_SNP",
+				extraMetrics: {
+					expectedPrsR2Liability: Number(r2PrsLiability.toFixed(5)),
+					expectedPrsR2Observed: Number(r2Observed.toFixed(5)),
+					nonCentralityLambda: Number(ncp.toFixed(3)),
+					impliedBinaryAuc: impliedAuc
+				}
+			};
+		},
+		generateReport: (row, lang) => {
+			const p = row.params;
+			const m = row.extraMetrics ?? {};
+			const method = String(p.geneticMethod ?? "greml_quantitative");
+			if (lang === "zh") {
+				if (method === "greml_quantitative") return `依据无关个体 GCTA-GREML 数量性状 SNP 遗传度抽样方差公式（Visscher et al. 2014, PLOS Genetics），在全基因组关系矩阵非对角线方差 v_G = ${p.varGrmOffDiag}（约 ${m.effectiveSegmentsMeff} 个独立染色体片段）及显著性水准 α = ${row.alpha} 下，检出真实 SNP 遗传度 h²_SNP = ${row.effectSize} 需无关个体样本 N = ${row.totalN} 例（遗传度预期标准误 SE = ${m.expectedSeH2}，非中心参数 λ = ${m.nonCentralityLambda}），统计把握度为 ${(row.achievedPower * 100).toFixed(2)}%。`;
+				if (method === "greml_case_control") return `依据病例对照抽样易感性尺度（Liability Scale）GCTA-GREML 遗传度检验模型（Lee et al. 2011; Visscher et al. 2014），针对人群患病率 K = ${p.prevalenceK}、队列病例占比 P = ${p.sampleCasePropP} 的二分类疾病，在 v_G = ${p.varGrmOffDiag} 与 α = ${row.alpha} 下检出易感性尺度遗传度 h²_L = ${row.effectSize} 共需无关个体 N = ${row.totalN} 例（含病例 ${m.impliedCases} 例、对照 ${m.impliedControls} 例，预期 SE(h²_L) = ${m.expectedSeH2Liability}），把握度达 ${(row.achievedPower * 100).toFixed(2)}%。`;
+				return `依据多基因风险评分（PRS）有限训练样本预测衰减理论（Dudbridge 2013, PLOS Genetics, AVENGEME），当外部发现集 GWAS 训练样本量 N_train = ${p.discoveryTrainN}、性状 SNP 遗传度 h²_SNP = ${row.effectSize}（等效独立位点 M_eff = ${p.effectiveSnpsM}，稀疏收缩系数 ${p.causalFractionPi}）时，PRS 在独立验证集中的预期解释方差为 R²_PRS = ${m.expectedPrsR2Observed}${m.impliedBinaryAuc ? `（对应疾病区分度 AUC ≈ ${m.impliedBinaryAuc}）` : ""}；在 α = ${row.alpha} 下目标验证队列需 N = ${row.totalN} 例无关个体以达到 ${(row.achievedPower * 100).toFixed(2)}% 检出把握度。`;
+			}
+			if (method === "greml_quantitative") return `Using the analytical GCTA-GREML sampling-variance formula for unrelated individuals (Visscher et al. 2014, PLOS Genetics) with off-diagonal GRM variance v_G = ${p.varGrmOffDiag} (~${m.effectiveSegmentsMeff} independent chromosome segments), detecting a quantitative SNP-heritability of h²_SNP = ${row.effectSize} at α = ${row.alpha} requires N = ${row.totalN} unrelated subjects (expected SE = ${m.expectedSeH2}, non-centrality λ = ${m.nonCentralityLambda}), achieving ${(row.achievedPower * 100).toFixed(2)}% power.`;
+			if (method === "greml_case_control") return `Following the ascertained case-control liability-scale GCTA-GREML power formulation (Lee et al. 2011; Visscher et al. 2014) for a disease with population prevalence K = ${p.prevalenceK} and sample case proportion P = ${p.sampleCasePropP} (v_G = ${p.varGrmOffDiag}), detecting liability-scale SNP-heritability h²_L = ${row.effectSize} at α = ${row.alpha} requires N = ${row.totalN} unrelated individuals (${m.impliedCases} cases and ${m.impliedControls} controls; SE(h²_L) = ${m.expectedSeH2Liability}), achieving ${(row.achievedPower * 100).toFixed(2)}% power.`;
+			return `Following Dudbridge (2013, PLOS Genetics, AVENGEME) for a Polygenic Risk Score trained on N_train = ${p.discoveryTrainN} discovery GWAS individuals (h²_SNP = ${row.effectSize}, M_eff = ${p.effectiveSnpsM} independent markers, sparsity factor ${p.causalFractionPi}), expected out-of-sample PRS variance explained is R²_PRS = ${m.expectedPrsR2Observed}${m.impliedBinaryAuc ? ` (implied ROC AUC ≈ ${m.impliedBinaryAuc})` : ""}, requiring a target validation cohort of N = ${row.totalN} individuals at α = ${row.alpha} for ${(row.achievedPower * 100).toFixed(2)}% power.`;
+		},
+		generateRCode: (row) => {
+			const p = row.params;
+			const m = row.extraMetrics ?? {};
+			const method = String(p.geneticMethod ?? "greml_quantitative");
+			if (method === "greml_quantitative") return `# R Verification: GCTA-GREML Quantitative SNP-Heritability Power (Visscher et al. 2014)
+N <- ${row.totalN}; h2 <- ${row.effectSize}; v_g <- ${p.varGrmOffDiag}; alpha <- ${row.alpha}
+var_h2 <- 2 / (N^2 * v_g)
+ncp <- h2^2 / var_h2
+pwr <- 1 - pchisq(qchisq(1 - alpha, df = 1), df = 1, ncp = ncp)
+cat(sprintf("GCTA-GREML SE(h2) = %.4f, Power (N=%d) = %.5f\\n", sqrt(var_h2), N, pwr))`;
+			if (method === "greml_case_control") return `# R Verification: GCTA-GREML Case-Control Liability SNP-Heritability Power (Visscher et al. 2014)
+N <- ${row.totalN}; h2_L <- ${row.effectSize}; v_g <- ${p.varGrmOffDiag}
+K <- ${p.prevalenceK}; P <- ${p.sampleCasePropP}; alpha <- ${row.alpha}
+z_K <- dnorm(qnorm(1 - K))
+var_h2L <- (2 / (N^2 * v_g)) * ((K * (1 - K)) / (z_K * P * (1 - P)))^4
+pwr <- 1 - pchisq(qchisq(1 - alpha, df = 1), df = 1, ncp = h2_L^2 / var_h2L)
+cat(sprintf("GCTA-GREML Case-Control SE(h2_L) = %.4f, Power = %.5f\\n", sqrt(var_h2L), pwr))`;
+			return `# R Verification: Polygenic Risk Score Target Cohort Power (Dudbridge 2013 AVENGEME)
+N_target <- ${row.totalN}; r2_obs <- ${m.expectedPrsR2Observed}; alpha <- ${row.alpha}
+ncp <- N_target * r2_obs / (1 - r2_obs)
+pwr <- 1 - pchisq(qchisq(1 - alpha, df = 1), df = 1, ncp = ncp)
+cat(sprintf("PRS Target Cohort R2 = %.5f, Power (N=%d) = %.5f\\n", r2_obs, N_target, pwr))`;
+		},
+		generatePythonCode: (row) => {
+			const m = row.extraMetrics ?? {};
+			return `# Python (SciPy) Verification: GREML / PRS Non-Central Chi-Square Power
+from scipy.stats import chi2, ncx2
+
+alpha = ${row.alpha}
+ncp = ${m.nonCentralityLambda}
+crit = chi2.ppf(1 - alpha, df=1)
+pwr = 1.0 - ncx2.cdf(crit, df=1, nc=ncp)
+print(f"Achieved Power (ncp={ncp:.3f}): {pwr:.5f}")`;
+		},
+		references: [
+			{
+				authors: "Visscher PM, Hemani G, Vinkhuyzen AAE, Chen GB, Lee SH, Wray NR, Goddard ME, Yang J",
+				year: 2014,
+				title: "Statistical power to detect genetic (co)variance of complex traits using SNP data in unrelated samples",
+				journal: "PLOS Genetics 10(4):e1004269"
+			},
+			{
+				authors: "Dudbridge F",
+				year: 2013,
+				title: "Power and predictive accuracy of polygenic risk scores",
+				journal: "PLOS Genetics 9(3):e1003348"
+			},
+			{
+				authors: "Lee SH, Wray NR, Goddard ME, Visscher PM",
+				year: 2011,
+				title: "Estimating missing heritability for disease from genome-wide association studies",
+				journal: "American Journal of Human Genetics 88(3):294-305"
+			}
+		]
+	},
+	{
+		id: "crispr-pooled-screen-power",
+		categoryId: "domain-omics-genetics",
+		nameEn: "Pooled CRISPR Knockout/CRISPRi Screen & Single-Cell Perturb-Seq Design (MAGeCK & Perturb-Seq)",
+		nameZh: "全基因组混合 CRISPR 功能筛选与单细胞 Perturb-Seq 样本量设计（MAGeCK / Dixit 2016）",
+		summaryEn: "Power and replicate/cell representation design for genome-wide pooled CRISPR-Cas9 dropout/enrichment screens (Li et al. 2014 MAGeCK Negative Binomial guide-to-gene aggregation with cell bottleneck representation) and single-cell Perturb-seq screens incorporating Poisson MOI lentiviral transduction efficiency.",
+		summaryZh: "面向全基因组或靶向文库混合 CRISPR-Cas9 / CRISPRi 功能遗传筛选（Li et al. 2014 MAGeCK：融合每基因多条 sgRNA 聚合、传代细胞覆盖度瓶颈、测序深度与全库 BH-FDR）以及单细胞 Perturb-seq 扰动转录组实验（纳入慢病毒泊松 MOI 单向导细胞比例与非靶向对照 NTC 细胞数）的精确效能评估。",
+		formulaLatex: "v_{\\text{gene}} = \\frac{1 + (k_{\\text{sg}}-1)\\rho_{\\text{sg}}}{k_{\\text{sg}}}\\left(\\frac{1}{D_{\\text{sg}}} + \\frac{1}{C_{\\text{rep}}} + \\psi_{\\text{sg}}^2\\right), \\quad Z = \\frac{\\eta_{\\text{guide}}|\\ln(\\text{FC})|}{\\sqrt{v_{\\text{gene}}(1/n_1 + 1/n_2)}}",
+		supportedTargets: [
+			"sample_size",
+			"power",
+			"effect_size"
+		],
+		effectParamKey: "foldChange",
+		effectSearchBounds: () => [1.08, 15],
+		minN1: 2,
+		parameters: [
+			{
+				key: "screenModality",
+				labelEn: "Functional Genomics Perturbation Modality",
+				labelZh: "CRISPR 功能基因组筛选模式",
+				hintEn: "Bulk pooled CRISPR proliferation/FACS screen (replicates n₁) or single-cell Perturb-seq (cells per sgRNA n₁)",
+				hintZh: "常规混合文库表型/流式筛选（求解独立筛选生物学重复数 n₁），或单细胞 Perturb-seq（求解每条 sgRNA 捕获单细胞数 n₁）",
+				type: "select",
+				defaultValue: "bulk_crispr_screen",
+				options: [{
+					value: "bulk_crispr_screen",
+					labelEn: "Bulk Pooled CRISPR-Cas9 / CRISPRi Screen Replicates (MAGeCK · Li et al. 2014)",
+					labelZh: "混合文库 CRISPR 表型筛选生物学重复设计 (MAGeCK · Li 2014)"
+				}, {
+					value: "perturb_seq_sc",
+					labelEn: "Single-Cell Perturb-Seq / CROP-Seq Cells per Guide (Dixit et al. 2016)",
+					labelZh: "单细胞 Perturb-Seq / CROP-Seq 每条 sgRNA 捕获细胞数设计 (Dixit 2016)"
+				}]
+			},
+			{
+				key: "power",
+				labelEn: "Target Gene-Hit Detection Power (1 - β)",
+				labelZh: "目标靶基因检出把握度 (1 - β)",
+				hintEn: "0.80 or 0.90 (supports multi-grid e.g. 0.80, 0.90)",
+				hintZh: "常用 0.80 或 0.90",
+				type: "number",
+				defaultValue: .8,
+				min: .4,
+				max: .999,
+				step: .05,
+				allowGrid: true,
+				hideWhenTarget: "power"
+			},
+			{
+				key: "alpha",
+				labelEn: "Target Library-Wide Benjamini-Hochberg FDR (q)",
+				labelZh: "目标文库级 Benjamini-Hochberg 假发现率 FDR (q)",
+				hintEn: "0.05 or 0.10 standard for MAGeCK RRA / MLE & Perturb-seq DE",
+				hintZh: "MAGeCK 基因水平筛选与 Perturb-seq 常设 FDR = 0.05 或 0.10",
+				type: "number",
+				defaultValue: .05,
+				min: 1e-6,
+				max: .5,
+				step: .01,
+				allowGrid: true
+			},
+			{
+				key: "foldChange",
+				labelEn: "Target Depletion / Transcriptional Fold-Change (FC > 1)",
+				labelZh: "目标必需基因耗竭或下游转录本倍数变化 (FC > 1)",
+				hintEn: "e.g. 2.0 (2-fold dropout in proliferation screen) or 1.4 (30%–40% Perturb-seq target shift)",
+				hintZh: "混合表型筛选常为 1.8~2.5 倍耗竭/富集；单细胞 Perturb-seq 下游靶基因常见 1.3~1.8 倍变化",
+				type: "number",
+				defaultValue: 2,
+				min: 1.05,
+				max: 25,
+				step: .1,
+				allowGrid: true,
+				hideWhenTarget: "effect_size"
+			},
+			{
+				key: "guidesPerGene",
+				labelEn: "Independent sgRNAs Targeting Each Gene (k_sg)",
+				labelZh: "每个靶基因设计的独立 sgRNA 条数 (k_sg)",
+				hintEn: "4 sgRNAs/gene in Brunello/Gattinara, 6 in GeCKOv2, 2–3 in compact Perturb-seq libraries",
+				hintZh: "Brunello 标准文库为 4 条/基因，GeCKOv2 为 6 条，紧凑型 Perturb-seq 文库常取 2~4 条",
+				type: "number",
+				defaultValue: 4,
+				min: 1,
+				max: 20,
+				step: 1,
+				allowGrid: true
+			},
+			{
+				key: "guideEfficacy",
+				labelEn: "Active On-Target Guide Cleavage / Knockdown Efficacy (η_guide)",
+				labelZh: "sgRNA 平均有效切割 / 敲低活性比例 (η_guide)",
+				hintEn: "0.75–0.85 for optimized V2/V3 CRISPRko/CRISPRi libraries",
+				hintZh: "优化后的第二/三代 sgRNA 文库平均有效活性约为 0.75~0.85",
+				type: "number",
+				defaultValue: .8,
+				min: .2,
+				max: 1,
+				step: .05
+			},
+			{
+				key: "cellRepresentation",
+				labelEn: "Bottleneck Cell Representation per sgRNA (C_rep)",
+				labelZh: "感染及传代瓶颈期每条 sgRNA 平均细胞覆盖度 (C_rep)",
+				hintEn: "500×–1000× recommended for dropout screens; < 200× inflates bottleneck drift variance",
+				hintZh: "负向耗竭筛选推荐 500×~1000× 细胞覆盖度（低于 200× 会导致严重的随机漂变噪声）",
+				type: "number",
+				defaultValue: 500,
+				min: 20,
+				max: 1e4,
+				step: 100,
+				allowGrid: true,
+				visibleWhen: (v) => String(v.screenModality ?? "bulk_crispr_screen") === "bulk_crispr_screen"
+			},
+			{
+				key: "readsPerGuide",
+				labelEn: "Mean Sequencing Reads per sgRNA (D_sg)",
+				labelZh: "每条 sgRNA 平均高通量测序 Reads 深度 (D_sg)",
+				hintEn: "Typically 300–500 reads/sgRNA in pooled amplicon sequencing",
+				hintZh: "混合扩增子测序通常配置 300~500 reads/sgRNA",
+				type: "number",
+				defaultValue: 400,
+				min: 20,
+				max: 5e4,
+				step: 50,
+				visibleWhen: (v) => String(v.screenModality ?? "bulk_crispr_screen") === "bulk_crispr_screen"
+			},
+			{
+				key: "cvGuideOverdisp",
+				labelEn: "Biological / Guide Negative-Binomial CV (ψ_sg)",
+				labelZh: "生物学批次 / 单细胞表达负二项变异系数 (ψ_sg)",
+				hintEn: "0.25–0.40 for bulk screen flask replicates; 0.60–1.00 for single-cell UMI dispersion",
+				hintZh: "混合筛选瓶间变异系数约 0.25~0.40；单细胞 Perturb-seq 单细胞间离散 CV 约 0.60~1.00",
+				type: "number",
+				defaultValue: .3,
+				min: .05,
+				max: 3,
+				step: .05,
+				allowGrid: true
+			},
+			{
+				key: "withinGeneRho",
+				labelEn: "Within-Replicate Guide Correlation (ρ_sg)",
+				labelZh: "同一重复内同基因不同 sgRNA 间误差相关系数 (ρ_sg)",
+				hintEn: "0.10–0.20 shared flask/pathway fluctuation across guides of the same gene",
+				hintZh: "同一培养体系内靶向同一基因的多条 sgRNA 共享的批次波动相关系数（常取 0.10~0.20）",
+				type: "number",
+				defaultValue: .15,
+				min: 0,
+				max: .8,
+				step: .05,
+				visibleWhen: (v) => String(v.screenModality ?? "bulk_crispr_screen") === "bulk_crispr_screen"
+			},
+			{
+				key: "meanUmiPerCell",
+				labelEn: "Target Transcript Mean UMI Count per Cell (μ_umi)",
+				labelZh: "单细胞内下游目标转录本平均 UMI 计数 (μ_umi)",
+				hintEn: "Mean UMI/cell for target readout gene (e.g. 1.5 for moderate gene, 0.4 for low-expressed TF)",
+				hintZh: "单细胞内待检出下游靶基因的平均 UMI 数（中等表达约 1.0~3.0，低表达转录因子约 0.3~0.8）",
+				type: "number",
+				defaultValue: 1.5,
+				min: .05,
+				max: 500,
+				step: .25,
+				allowGrid: true,
+				visibleWhen: (v) => String(v.screenModality ?? "bulk_crispr_screen") === "perturb_seq_sc"
+			},
+			{
+				key: "ntcControlCells",
+				labelEn: "Non-Targeting Control (NTC) Cells Captured (N_ntc)",
+				labelZh: "非靶向对照（NTC）sgRNA 捕获总单细胞数 (N_ntc)",
+				hintEn: "Total NTC reference cells pooled across non-targeting guides (typically 500–2,000 cells)",
+				hintZh: "文库中多条非靶向对照（NTC）sgRNA 汇总捕获的对照细胞总数（推荐 500~2000 个细胞）",
+				type: "number",
+				defaultValue: 1e3,
+				min: 50,
+				max: 1e5,
+				step: 100,
+				visibleWhen: (v) => String(v.screenModality ?? "bulk_crispr_screen") === "perturb_seq_sc"
+			},
+			{
+				key: "lentiviralMoi",
+				labelEn: "Lentiviral Multiplicity of Infection (MOI)",
+				labelZh: "慢病毒感染复数 (MOI)",
+				hintEn: "0.20–0.30 low MOI minimizes multi-guide cells: P(K=1 | K≥1) = MOI·e^(-MOI)/(1-e^(-MOI))",
+				hintZh: "低 MOI（0.20~0.30）确保嘌呤霉素筛选后绝大多数阳性细胞仅携带单条 sgRNA",
+				type: "number",
+				defaultValue: .3,
+				min: .05,
+				max: 2,
+				step: .05,
+				visibleWhen: (v) => String(v.screenModality ?? "bulk_crispr_screen") === "perturb_seq_sc"
+			},
+			{
+				key: "libraryGenes",
+				labelEn: "Total Targeted Genes in CRISPR Library (G)",
+				labelZh: "CRISPR 筛选文库覆盖的总靶基因数 (G)",
+				hintEn: "19,000 for genome-wide human library; 100–500 for focused Perturb-seq sub-library",
+				hintZh: "全基因组文库约 19,000 个基因；聚焦通路或 Perturb-seq 子文库常为 100~500 个基因",
+				type: "number",
+				defaultValue: 19e3,
+				min: 10,
+				max: 5e4,
+				step: 500
+			},
+			{
+				key: "expectedHitGenes",
+				labelEn: "Expected True Essential / Regulator Hit Genes (G₁)",
+				labelZh: "预期真实阳性必需/调控靶基因数量 (G₁)",
+				hintEn: "e.g. 400–800 essential genes in genome-wide screen, or 25–50 hits in focused Perturb-seq",
+				hintZh: "全基因组必需基因筛选通常有 400~800 个真阳性基因；聚焦子文库约 20~60 个",
+				type: "number",
+				defaultValue: 500,
+				min: 1,
+				max: 15e3,
+				step: 25
+			},
+			{
+				key: "n1",
+				labelEn: "Screen Replicates per Condition (Bulk) or Cells per sgRNA (Perturb-Seq)",
+				labelZh: "每组筛选生物学重复数（混合筛选）或每条 sgRNA 细胞数（Perturb-Seq）",
+				hintEn: "Replicate flasks per arm in bulk CRISPR, or single cells/sgRNA in Perturb-seq",
+				hintZh: "混合筛选模式下为每组独立重复培养数（如 3 或 4）；Perturb-seq 模式下为每条 sgRNA 捕获细胞数",
+				type: "number",
+				defaultValue: 3,
+				min: 2,
+				max: 5e4,
+				step: 1,
+				allowGrid: true,
+				hideWhenTarget: "sample_size"
+			},
+			{
+				key: "dropoutRate",
+				labelEn: "Guide Dropout / Single-Cell Doublet Exclusion Rate",
+				labelZh: "sgRNA 丢失或单细胞液滴双细胞质控剔除率",
+				hintEn: "0 to 0.40 (e.g. 0.10–0.15 for 10x droplet multiplet filtering)",
+				hintZh: "10x 单细胞多液滴过滤损耗率或文库制备耗损（如 0.10）",
+				type: "number",
+				defaultValue: 0,
+				min: 0,
+				max: .5,
+				step: .05
+			}
+		],
+		evaluatePower: (n1Input, params) => {
+			const modality = String(params.screenModality ?? "bulk_crispr_screen");
+			const fdr = Math.min(.5, Math.max(1e-8, Number(params.alpha ?? .05)));
+			const fc = Math.max(1.01, Number(params.foldChange ?? 2));
+			const kSg = Math.max(1, Math.round(Number(params.guidesPerGene ?? 4)));
+			const eta = Math.min(1, Math.max(.1, Number(params.guideEfficacy ?? .8)));
+			const cv = Math.max(.01, Number(params.cvGuideOverdisp ?? .3));
+			const gTotal = Math.max(10, Math.round(Number(params.libraryGenes ?? 19e3)));
+			const gHits = Math.min(gTotal - 1, Math.max(1, Math.round(Number(params.expectedHitGenes ?? 500))));
+			const effLnFc = eta * Math.abs(Math.log(fc));
+			if (modality === "perturb_seq_sc") {
+				const cellsPerGuide = Math.max(2, Math.round(n1Input));
+				const cellsPerGene = kSg * cellsPerGuide;
+				const ntcCells = Math.max(20, Math.round(Number(params.ntcControlCells ?? 1e3)));
+				const muUmi = Math.max(.02, Number(params.meanUmiPerCell ?? 1.5));
+				const moi = Math.min(3, Math.max(.02, Number(params.lentiviralMoi ?? .3)));
+				const singleCellLogVar = 1 / muUmi + cv * cv;
+				const seGene = Math.sqrt(singleCellLogVar * (1 / cellsPerGene + 1 / ntcCells));
+				const evalSingleGene = (a) => {
+					const zCrit = normalQuantile(1 - Math.min(.9999, Math.max(1e-15, a)) / 2);
+					const zSignal = effLnFc / Math.max(1e-12, seGene);
+					return Math.min(1, Math.max(0, 1 - normalCdf(zCrit - zSignal) + normalCdf(-zCrit - zSignal)));
+				};
+				const solved = solveBhPerFeatureAlpha(fdr, gTotal, gHits, evalSingleGene);
+				const singleGuideFracSelected = moi * Math.exp(-moi) / (1 - Math.exp(-moi));
+				const cleanCellsNeeded = gTotal * cellsPerGene + ntcCells;
+				const rawSelectedCellsToProfile = Math.ceil(cleanCellsNeeded / singleGuideFracSelected);
+				return {
+					power: solved.avgPower,
+					n1: cellsPerGuide,
+					totalN: rawSelectedCellsToProfile,
+					effectSize: Number(fc.toFixed(4)),
+					effectLabelEn: "Target Gene FC",
+					effectLabelZh: "靶基因倍数 FC",
+					extraMetrics: {
+						cellsPerGenePerturbed: cellsPerGene,
+						singleGuideCellsTotal: cleanCellsNeeded,
+						singleGuideFractionSelected: Number(singleGuideFracSelected.toFixed(4)),
+						perGeneAlphaStar: Number(solved.alphaStar.toExponential(3))
+					}
+				};
+			}
+			const n1 = Math.max(2, Math.round(n1Input));
+			const n2 = n1;
+			const totalReplicates = n1 + n2;
+			const cRep = Math.max(10, Number(params.cellRepresentation ?? 500));
+			const dReads = Math.max(10, Number(params.readsPerGuide ?? 400));
+			const rhoSg = Math.min(.9, Math.max(0, Number(params.withinGeneRho ?? .15)));
+			const varPerGene = (1 / dReads + 1 / cRep + cv * cv) / kSg * (1 + (kSg - 1) * rhoSg);
+			const seGene = Math.sqrt(varPerGene * (1 / n1 + 1 / n2));
+			const evalSingleGene = (a) => {
+				const zCrit = normalQuantile(1 - Math.min(.9999, Math.max(1e-15, a)) / 2);
+				const zSignal = effLnFc / Math.max(1e-12, seGene);
+				return Math.min(1, Math.max(0, 1 - normalCdf(zCrit - zSignal) + normalCdf(-zCrit - zSignal)));
+			};
+			const solved = solveBhPerFeatureAlpha(fdr, gTotal, gHits, evalSingleGene);
+			const totalGuidesInLibrary = gTotal * kSg;
+			const cellsPerFlaskMillions = Number((totalGuidesInLibrary * cRep / 1e6).toFixed(2));
+			const seqReadsPerSampleMillions = Number((totalGuidesInLibrary * dReads / 1e6).toFixed(2));
+			return {
+				power: solved.avgPower,
+				n1,
+				n2,
+				totalN: totalReplicates,
+				effectSize: Number(fc.toFixed(4)),
+				effectLabelEn: "Screen Fold-Change",
+				effectLabelZh: "筛选丰度倍数 FC",
+				extraMetrics: {
+					totalLibrarySgRnas: totalGuidesInLibrary,
+					minCellsPerReplicateMillions: cellsPerFlaskMillions,
+					readsPerReplicateMillions: seqReadsPerSampleMillions,
+					perGeneAlphaStar: Number(solved.alphaStar.toExponential(3))
+				}
+			};
+		},
+		generateReport: (row, lang) => {
+			const p = row.params;
+			const m = row.extraMetrics ?? {};
+			const isPerturb = String(p.screenModality ?? "bulk_crispr_screen") === "perturb_seq_sc";
+			if (lang === "zh") return isPerturb ? `依据单细胞 Perturb-seq 功能基因组筛选模型（Dixit et al. 2016, Cell），文库含 G = ${p.libraryGenes} 个扰动基因（每基因 k = ${p.guidesPerGene} 条 sgRNA，有效敲低活性 η = ${p.guideEfficacy}）及 ${p.ntcControlCells} 个 NTC 对照细胞，在慢病毒感染复数 MOI = ${p.lentiviralMoi}（筛选后单 sgRNA 细胞占比 ${Number(m.singleGuideFractionSelected) * 100}%）、下游转录本均值 μ = ${p.meanUmiPerCell} UMIs/cell（CV = ${p.cvGuideOverdisp}）及文库级 BH-FDR ≤ ${row.alpha} 下，检出 FC = ${row.effectSize} 需每条 sgRNA 捕获 n₁ = ${row.n1} 个单向导细胞（每基因汇总 ${m.cellsPerGenePerturbed} 个细胞，计入多向导损耗后共需测序 N = ${row.totalN} 个筛选阳性单细胞），平均检出把握度为 ${(row.achievedPower * 100).toFixed(2)}%。` : `依据混合 CRISPR 功能筛选负二项多向导聚合效能模型（Li et al. 2014 MAGeCK; Hart et al. 2014），针对含 G = ${p.libraryGenes} 个靶基因、每基因 k = ${p.guidesPerGene} 条 sgRNA（总库容量 ${m.totalLibrarySgRnas} 条 sgRNA，切割活性 η = ${p.guideEfficacy}）的筛选文库，维持每条 sgRNA 传代细胞覆盖度 ${p.cellRepresentation}×（单次重复至少维持 ${m.minCellsPerReplicateMillions}×10⁶ 个细胞）与测序深度 ${p.readsPerGuide} reads/sgRNA（单样本测序量 ${m.readsPerReplicateMillions}M reads），在生物学离散 CV = ${p.cvGuideOverdisp} 及全库 BH-FDR ≤ ${row.alpha}（预期阳性基因 G₁ = ${p.expectedHitGenes}）下，配置处理组 n₁ = ${row.n1}、对照组 n₂ = ${row.n2} 个独立生物学筛选重复（总重复数 N = ${row.totalN}）检出 FC = ${row.effectSize} 的把握度达 ${(row.achievedPower * 100).toFixed(2)}%。`;
+			return isPerturb ? `Following the single-cell Perturb-seq Negative Binomial guide-aggregation model (Dixit et al. 2016, Cell) for a library of G = ${p.libraryGenes} genes (k = ${p.guidesPerGene} sgRNAs/gene, guide efficacy η = ${p.guideEfficacy}) plus ${p.ntcControlCells} NTC cells at lentiviral MOI = ${p.lentiviralMoi} (${(Number(m.singleGuideFractionSelected) * 100).toFixed(1)}% single-guide fraction post-selection; target transcript μ = ${p.meanUmiPerCell} UMIs/cell, CV = ${p.cvGuideOverdisp}), detecting FC = ${row.effectSize} at BH-FDR = ${row.alpha} requires n₁ = ${row.n1} single-guide cells per sgRNA (${m.cellsPerGenePerturbed} cells/gene; Total N = ${row.totalN} selected cells including multi-guide overhead), achieving ${(row.achievedPower * 100).toFixed(2)}% power.` : `Using the pooled CRISPR Negative Binomial guide-to-gene aggregation framework (Li et al. 2014 MAGeCK; Hart et al. 2014) across G = ${p.libraryGenes} genes with k = ${p.guidesPerGene} sgRNAs/gene (${m.totalLibrarySgRnas} total sgRNAs, guide efficacy η = ${p.guideEfficacy}), bottleneck representation ${p.cellRepresentation}× (${m.minCellsPerReplicateMillions}M cells/replicate), sequencing depth ${p.readsPerGuide} reads/sgRNA (${m.readsPerReplicateMillions}M reads/sample), and dispersion CV = ${p.cvGuideOverdisp}, detecting FC = ${row.effectSize} at library-wide BH-FDR = ${row.alpha} (G₁ = ${p.expectedHitGenes} hits) requires n₁ = ${row.n1} vs. n₂ = ${row.n2} biological screen replicates (Total N = ${row.totalN}), achieving ${(row.achievedPower * 100).toFixed(2)}% power.`;
+		},
+		generateRCode: (row) => {
+			const p = row.params;
+			const m = row.extraMetrics ?? {};
+			if (String(p.screenModality ?? "bulk_crispr_screen") === "perturb_seq_sc") return `# R Verification: Single-Cell Perturb-Seq Guide-Aggregation Power (Dixit et al. 2016)
+cells_per_sg <- ${row.n1}; k_sg <- ${p.guidesPerGene}; n_ntc <- ${p.ntcControlCells}
+fc <- ${row.effectSize}; eta <- ${p.guideEfficacy}
+mu_umi <- ${p.meanUmiPerCell}; cv_cell <- ${p.cvGuideOverdisp}
+alpha_star <- ${m.perGeneAlphaStar}
+se_gene <- sqrt((1 / mu_umi + cv_cell^2) * (1 / (k_sg * cells_per_sg) + 1 / n_ntc))
+z_crit <- qnorm(1 - alpha_star / 2)
+z_sig <- eta * abs(log(fc)) / se_gene
+pwr <- 1 - pnorm(z_crit - z_sig) + pnorm(-z_crit - z_sig)
+cat(sprintf("Perturb-Seq Power (%d cells/sgRNA, Total=%d selected cells): %.5f\\n", cells_per_sg, ${row.totalN}, pwr))`;
+			return `# R Verification: Pooled CRISPR Screen MAGeCK NB Aggregation Power (Li et al. 2014)
+n1 <- ${row.n1}; n2 <- ${row.n2}; k_sg <- ${p.guidesPerGene}
+fc <- ${row.effectSize}; eta <- ${p.guideEfficacy}
+v_sg <- 1 / ${p.readsPerGuide} + 1 / ${p.cellRepresentation} + (${p.cvGuideOverdisp})^2
+v_gene <- (v_sg / k_sg) * (1 + (k_sg - 1) * ${p.withinGeneRho})
+se_gene <- sqrt(v_gene * (1 / n1 + 1 / n2))
+alpha_star <- ${m.perGeneAlphaStar}
+z_crit <- qnorm(1 - alpha_star / 2)
+z_sig <- eta * abs(log(fc)) / se_gene
+pwr <- 1 - pnorm(z_crit - z_sig) + pnorm(-z_crit - z_sig)
+cat(sprintf("Pooled CRISPR Screen Power (n1=%d, n2=%d replicates): %.5f\\n", n1, n2, pwr))`;
+		},
+		generatePythonCode: (row) => {
+			const p = row.params;
+			const m = row.extraMetrics ?? {};
+			const isPerturb = String(p.screenModality ?? "bulk_crispr_screen") === "perturb_seq_sc";
+			return `# Python (SciPy) Verification: CRISPR / Perturb-Seq Guide-Aggregation Power
+import numpy as np
+from scipy.stats import norm
+
+alpha_star = ${m.perGeneAlphaStar}
+eff_ln_fc = ${p.guideEfficacy} * abs(np.log(${row.effectSize}))
+${isPerturb ? `se_gene = np.sqrt((1 / ${p.meanUmiPerCell} + ${p.cvGuideOverdisp}**2) * (1 / (${p.guidesPerGene} * ${row.n1}) + 1 / ${p.ntcControlCells}))` : `v_sg = 1 / ${p.readsPerGuide} + 1 / ${p.cellRepresentation} + ${p.cvGuideOverdisp}**2
+v_gene = (v_sg / ${p.guidesPerGene}) * (1 + (${p.guidesPerGene} - 1) * ${p.withinGeneRho})
+se_gene = np.sqrt(v_gene * (1 / ${row.n1} + 1 / ${row.n2}))`}
+z_crit = norm.ppf(1 - alpha_star / 2)
+z_sig = eff_ln_fc / se_gene
+pwr = 1 - norm.cdf(z_crit - z_sig) + norm.cdf(-z_crit - z_sig)
+print(f"Achieved Gene-Level Detection Power: {pwr:.5f}")`;
+		},
+		references: [
+			{
+				authors: "Li W, Xu H, Xiao T, Cong L, Love MI, Zhang F, Irizarry RA, Liu JS, Brown M, Liu XS",
+				year: 2014,
+				title: "MAGeCK enables robust identification of essential genes from genome-wide CRISPR/Cas9 knockout screens",
+				journal: "Genome Biology 15:554"
+			},
+			{
+				authors: "Hart T, Brown KR, Sircoulomb F, Rottapel R, Moffat J",
+				year: 2014,
+				title: "Measuring error rates in genomic perturbation screens: gold standards for human functional genomics",
+				journal: "Molecular Systems Biology 10:733"
+			},
+			{
+				authors: "Dixit A, Parnas O, Li B, Chen J, Fulco CP, Jerby-Arnon L, et al.",
+				year: 2016,
+				title: "Perturb-Seq: Dissecting Molecular Circuits with Scalable Single-Cell RNA Profiling of Pooled Genetic Screens",
+				journal: "Cell 167(7):1853-1866"
+			}
+		]
+	}
+];
 // src/engine/procedures/meansProcedures.ts
 function evalTTestHypothesisPower(opts) {
 	const { trueEffect, se, df, alpha, hypothesis, alternative, margin, upperMargin, useZ = false } = opts;
@@ -4077,6 +5944,3249 @@ print(f"n1={n1}, n2={n2}, Power={power:.5f}")`,
 			title: "Sample size determination for some common nonparametric tests",
 			journal: "Journal of the American Statistical Association, 82(398), 645-647"
 		}]
+	}
+];
+// src/engine/procedures/modernTrialsAndCausalProcedures.ts
+/** Precompute exact Binomial(m, p) PMF tables for m = 0..maxN in log-space */
+function buildBinomialPmfTriangle(maxN, p) {
+	const clampedP = Math.min(1, Math.max(0, p));
+	const tables = new Array(maxN + 1);
+	tables[0] = new Float64Array([1]);
+	if (clampedP <= 0) {
+		for (let m = 1; m <= maxN; m++) {
+			const row = new Float64Array(m + 1);
+			row[0] = 1;
+			tables[m] = row;
+		}
+		return tables;
+	}
+	if (clampedP >= 1) {
+		for (let m = 1; m <= maxN; m++) {
+			const row = new Float64Array(m + 1);
+			row[m] = 1;
+			tables[m] = row;
+		}
+		return tables;
+	}
+	const lp = Math.log(clampedP);
+	const lq = Math.log(1 - clampedP);
+	for (let m = 1; m <= maxN; m++) {
+		const row = new Float64Array(m + 1);
+		let logComb = 0;
+		for (let k = 0; k <= m; k++) {
+			if (k > 0) logComb += Math.log(m - k + 1) - Math.log(k);
+			row[k] = Math.exp(logComb + k * lp + (m - k) * lq);
+		}
+		tables[m] = row;
+	}
+	return tables;
+}
+/**
+* Exact Simon (1989) Controlled Clinical Trials 10:1-10 & Jung et al. (2004) Two-Stage Enumeration:
+* Stage 1 enrolls n1 subjects; stop for futility if X1 <= r1.
+* Otherwise enroll n2 = n - n1 subjects; reject H0 (declare efficacy) if X1 + X2 >= r + 1.
+*/
+function enumerateSimonTwoStage(p0, p1, alpha, targetPower, criterion, fixedMaxN) {
+	const nullP = Math.min(.97, Math.max(.005, p0));
+	const altP = Math.min(.995, Math.max(nullP + .02, p1));
+	const maxAllowedAlpha = Math.min(.4, Math.max(.001, alpha));
+	const reqPower = Math.min(.995, Math.max(.4, targetPower));
+	if (fixedMaxN !== void 0) {
+		const nFixed = Math.max(4, Math.min(300, Math.round(fixedMaxN)));
+		const tri0 = buildBinomialPmfTriangle(nFixed, nullP);
+		const tri1 = buildBinomialPmfTriangle(nFixed, altP);
+		let bestFixed = null;
+		for (let n1 = 1; n1 < nFixed; n1++) {
+			const n2 = nFixed - n1;
+			const b1_0 = tri0[n1];
+			const b1_1 = tri1[n1];
+			const b2_0 = tri0[n2];
+			const b2_1 = tri1[n2];
+			const t2_0 = new Float64Array(n2 + 2);
+			const t2_1 = new Float64Array(n2 + 2);
+			for (let y = n2; y >= 0; y--) {
+				t2_0[y] = t2_0[y + 1] + b2_0[y];
+				t2_1[y] = t2_1[y + 1] + b2_1[y];
+			}
+			const c1_0 = new Float64Array(n1 + 1);
+			c1_0[0] = b1_0[0];
+			for (let x = 1; x <= n1; x++) c1_0[x] = c1_0[x - 1] + b1_0[x];
+			for (let r = 1; r < nFixed; r++) {
+				const maxR1 = Math.min(n1 - 1, r);
+				let rej0 = 0;
+				let rej1 = 0;
+				for (let x1 = maxR1 + 1; x1 <= n1; x1++) {
+					const need2 = Math.max(0, r + 1 - x1);
+					if (need2 <= n2) {
+						rej0 += b1_0[x1] * t2_0[need2];
+						rej1 += b1_1[x1] * t2_1[need2];
+					}
+				}
+				for (let r1 = maxR1; r1 >= 0; r1--) {
+					if (r1 < maxR1) {
+						const x1 = r1 + 1;
+						const need2 = Math.max(0, r + 1 - x1);
+						if (need2 <= n2) {
+							rej0 += b1_0[x1] * t2_0[need2];
+							rej1 += b1_1[x1] * t2_1[need2];
+						}
+					}
+					if (rej0 > maxAllowedAlpha) break;
+					const pet0 = c1_0[r1];
+					const en0 = n1 + (1 - pet0) * n2;
+					if (!bestFixed || rej1 > bestFixed.powerActual + 1e-6 || Math.abs(rej1 - bestFixed.powerActual) <= 1e-6 && en0 < bestFixed.en0) bestFixed = {
+						r1,
+						n1,
+						r,
+						n: nFixed,
+						en0,
+						pet0,
+						alphaActual: rej0,
+						powerActual: rej1
+					};
+				}
+			}
+		}
+		return bestFixed ?? {
+			r1: 0,
+			n1: Math.floor(nFixed / 2),
+			r: nFixed - 1,
+			n: nFixed,
+			en0: nFixed,
+			pet0: 0,
+			alphaActual: 0,
+			powerActual: 0
+		};
+	}
+	const zA = normalQuantile(1 - maxAllowedAlpha);
+	const zB = normalQuantile(reqPower);
+	const approxSingle = Math.ceil(Math.pow((zA * Math.sqrt(nullP * (1 - nullP)) + zB * Math.sqrt(altP * (1 - altP))) / (altP - nullP), 2));
+	const searchCap = Math.min(260, criterion === "minimax" ? Math.max(25, Math.ceil(approxSingle * 1.25) + 14) : Math.max(35, Math.ceil(approxSingle * 1.55) + 22));
+	const tri0 = buildBinomialPmfTriangle(searchCap, nullP);
+	const tri1 = buildBinomialPmfTriangle(searchCap, altP);
+	let best = null;
+	const startN = Math.max(4, Math.floor(approxSingle * .55));
+	for (let n = startN; n <= searchCap; n++) {
+		if (criterion === "minimax" && best && n > best.n) break;
+		for (let n1 = 1; n1 < n; n1++) {
+			const n2 = n - n1;
+			const b1_0 = tri0[n1];
+			const b1_1 = tri1[n1];
+			const b2_0 = tri0[n2];
+			const b2_1 = tri1[n2];
+			const t2_0 = new Float64Array(n2 + 2);
+			const t2_1 = new Float64Array(n2 + 2);
+			for (let y = n2; y >= 0; y--) {
+				t2_0[y] = t2_0[y + 1] + b2_0[y];
+				t2_1[y] = t2_1[y + 1] + b2_1[y];
+			}
+			const c1_0 = new Float64Array(n1 + 1);
+			c1_0[0] = b1_0[0];
+			for (let x = 1; x <= n1; x++) c1_0[x] = c1_0[x - 1] + b1_0[x];
+			for (let r = 1; r < n; r++) {
+				const maxR1 = Math.min(n1 - 1, r);
+				let rej0 = 0;
+				let rej1 = 0;
+				for (let x1 = maxR1 + 1; x1 <= n1; x1++) {
+					const need2 = Math.max(0, r + 1 - x1);
+					if (need2 <= n2) {
+						rej0 += b1_0[x1] * t2_0[need2];
+						rej1 += b1_1[x1] * t2_1[need2];
+					}
+				}
+				for (let r1 = maxR1; r1 >= 0; r1--) {
+					if (r1 < maxR1) {
+						const x1 = r1 + 1;
+						const need2 = Math.max(0, r + 1 - x1);
+						if (need2 <= n2) {
+							rej0 += b1_0[x1] * t2_0[need2];
+							rej1 += b1_1[x1] * t2_1[need2];
+						}
+					}
+					if (rej0 > maxAllowedAlpha) break;
+					if (rej1 >= reqPower) {
+						const pet0 = c1_0[r1];
+						const en0 = n1 + (1 - pet0) * n2;
+						const score = criterion === "minimax" ? n * 1e6 + en0 : criterion === "admissible" ? .5 * n + .5 * en0 : en0;
+						if (!best || score < best.score - 1e-9) best = {
+							r1,
+							n1,
+							r,
+							n,
+							en0,
+							pet0,
+							alphaActual: rej0,
+							powerActual: rej1,
+							score
+						};
+					}
+				}
+			}
+		}
+	}
+	if (best) return best;
+	return enumerateSimonTwoStage(nullP, altP, maxAllowedAlpha, reqPower, criterion, searchCap);
+}
+/**
+* Calibrate logit-normal propensity score e(Z) = expit(alpha0 + sigmaLP * Z), Z ~ N(0, 1),
+* to match marginal treatment prevalence piTrt and propensity-score C-statistic (AUC) cStat,
+* then evaluate exact Kish Weighting Variance Inflation Factor (Austin 2021; Li, Thomas & Li 2019).
+*/
+function computePropensityWeightingVif(piTrt, cStat, weightScheme) {
+	const pi = Math.min(.98, Math.max(.02, piTrt));
+	const targetC = Math.min(.95, Math.max(.5, cStat));
+	if (targetC <= .5005) return {
+		vif: 1,
+		sigmaLp: 0,
+		alpha0: Math.log(pi / (1 - pi))
+	};
+	const expit = (x) => x >= 0 ? 1 / (1 + Math.exp(-x)) : Math.exp(x) / (1 + Math.exp(x));
+	const solveAlpha0 = (sig) => {
+		let lo = -12;
+		let hi = 12;
+		for (let it = 0; it < 36; it++) {
+			const mid = .5 * (lo + hi);
+			if (gaussLegendreIntegrate((z) => expit(mid + sig * z) * normalPdf(z), -6.5, 6.5, 2) < pi) lo = mid;
+			else hi = mid;
+		}
+		return .5 * (lo + hi);
+	};
+	const evalCStat = (sig) => {
+		const a0 = solveAlpha0(sig);
+		const bins = 96;
+		const zMin = -6.5;
+		const dz = 13 / bins;
+		let cumCtrl = 0;
+		let concordant = 0;
+		let sumTrt = 0;
+		let sumCtrl = 0;
+		for (let b = 0; b < bins; b++) {
+			const z = zMin + (b + .5) * dz;
+			const e = expit(a0 + sig * z);
+			const w = normalPdf(z) * dz;
+			const trtMass = e * w;
+			const ctrlMass = (1 - e) * w;
+			concordant += trtMass * (cumCtrl + .5 * ctrlMass);
+			cumCtrl += ctrlMass;
+			sumTrt += trtMass;
+			sumCtrl += ctrlMass;
+		}
+		return {
+			c: concordant / Math.max(1e-12, sumTrt * sumCtrl),
+			a0
+		};
+	};
+	let sLo = 0;
+	let sHi = 6.5;
+	let a0Final = Math.log(pi / (1 - pi));
+	for (let it = 0; it < 28; it++) {
+		const sMid = .5 * (sLo + sHi);
+		const res = evalCStat(sMid);
+		a0Final = res.a0;
+		if (res.c < targetC) sLo = sMid;
+		else sHi = sMid;
+	}
+	const sigmaLp = .5 * (sLo + sHi);
+	a0Final = solveAlpha0(sigmaLp);
+	const tiltH = (e) => {
+		if (weightScheme === "iptw_att") return e;
+		if (weightScheme === "overlap_ato") return e * (1 - e);
+		if (weightScheme === "matching_atm") return Math.min(e, 1 - e);
+		return 1;
+	};
+	const meanH = gaussLegendreIntegrate((z) => {
+		const e = Math.min(.998, Math.max(.002, expit(a0Final + sigmaLp * z)));
+		return tiltH(e) * normalPdf(z);
+	}, -6.5, 6.5, 3);
+	const meanH2OverVar = gaussLegendreIntegrate((z) => {
+		const e = Math.min(.998, Math.max(.002, expit(a0Final + sigmaLp * z)));
+		const h = tiltH(e);
+		return h * h / (e * (1 - e)) * normalPdf(z);
+	}, -6.5, 6.5, 3);
+	return {
+		vif: Math.max(1, pi * (1 - pi) * meanH2OverVar / Math.max(1e-12, meanH * meanH)),
+		sigmaLp,
+		alpha0: a0Final
+	};
+}
+var MODERN_TRIALS_CAUSAL_PROCEDURES = [
+	{
+		id: "prediction-model-riley",
+		categoryId: "domain-regression-mediation",
+		nameEn: "Multivariable Prediction & Clinical AI Model Sample Size (Riley pmsampsize & pmvalsampsize)",
+		nameZh: "多变量临床预测模型与医疗 AI 最低样本量计算（Riley pmsampsize 开发与 pmvalsampsize 外部验证）",
+		summaryEn: "TRIPOD+AI minimum sample size for developing multivariable logistic, Cox survival, or continuous prediction models (Riley et al. 2019/2020 BMJ pmsampsize controlling shrinkage S ≥ 0.90, Nagelkerke R² optimism ≤ 0.05, and risk/SD precision—replacing the 10-EPV heuristic) and sizing external validation cohorts (Riley et al. 2021/2024 pmvalsampsize).",
+		summaryZh: "严格遵循 TRIPOD+AI 与 BMJ/Statistics in Medicine 方法学指南（替代过时的 10 EPV 经验法则）：实现二分类 Logistic、生存 Cox 与连续结局多变量/机器学习临床预测模型开发最低样本量（Riley et al. 2019/2020 pmsampsize：同时控制全局收缩因子 S ≥ 0.90、表观 R² 乐观偏倚 ≤ 0.05 与截距/残差精度），以及外部独立验证队列样本量（pmvalsampsize：O/E 校准比、校准斜率与 C 统计量精度）。",
+		formulaLatex: "N_{\\text{C1}} = \\left\\lceil \\frac{P}{(S-1)\\ln(1 - R_{\\text{CS}}^2/S)} \\right\\rceil, \\quad S_{\\text{C2}} = \\frac{R_{\\text{CS}}^2}{R_{\\text{CS}}^2 + \\delta R_{\\text{CS},\\max}^2}, \\quad N = \\max(N_{\\text{C1}}, N_{\\text{C2}}, N_{\\text{C3}})",
+		supportedTargets: ["sample_size"],
+		minN1: 20,
+		parameters: [
+			{
+				key: "modelStage",
+				labelEn: "Prediction Model Study Stage & Outcome Scale",
+				labelZh: "临床预测模型研究阶段与结局变量类型",
+				hintEn: "Model development (binary, survival, continuous via pmsampsize) or external validation (pmvalsampsize)",
+				hintZh: "模型开发阶段（二分类、生存时间、连续结局 pmsampsize）或独立外部队列验证阶段（二分类 pmvalsampsize）",
+				type: "select",
+				defaultValue: "binary_development",
+				options: [
+					{
+						value: "binary_development",
+						labelEn: "Binary Outcome Model Development — Logistic / Clinical AI (Riley 2020 pmsampsize type=\"b\")",
+						labelZh: "二分类结局预测模型开发 — Logistic / 医疗 AI (pmsampsize type=\"b\")"
+					},
+					{
+						value: "survival_development",
+						labelEn: "Time-to-Event Prognostic Model Development — Cox PH (Riley 2020 pmsampsize type=\"s\")",
+						labelZh: "生存时间预后模型开发 — Cox 比例风险 (pmsampsize type=\"s\")"
+					},
+					{
+						value: "continuous_development",
+						labelEn: "Continuous Outcome Model Development — Linear / ML (Riley 2019 pmsampsize type=\"c\")",
+						labelZh: "连续数值结局预测模型开发 — 多重线性回归 (pmsampsize type=\"c\")"
+					},
+					{
+						value: "binary_external_validation",
+						labelEn: "Binary Risk Model External Validation Cohort (Riley 2021/2024 pmvalsampsize)",
+						labelZh: "二分类风险模型独立外部验证队列 (Riley 2021/2024 pmvalsampsize)"
+					}
+				]
+			},
+			{
+				key: "candidateParamsP",
+				labelEn: "Total Candidate Predictor Parameters / Degrees of Freedom (P)",
+				labelZh: "候选预测因子总自由度参数个数 (P)",
+				hintEn: "Count all dummy categories, nonlinear splines, and interactions considered before selection",
+				hintZh: "须计入全部多分类哑变量、非线性样条（RCS）节点及交互项总自由度（变量筛选前总数）",
+				type: "number",
+				defaultValue: 12,
+				min: 1,
+				max: 500,
+				step: 1,
+				allowGrid: true,
+				visibleWhen: (v) => String(v.modelStage ?? "binary_development") !== "binary_external_validation"
+			},
+			{
+				key: "r2Anticipated",
+				labelEn: "Anticipated Cox-Snell R²_CS (Binary/Survival) or Adjusted R² (Continuous)",
+				labelZh: "预期 Cox-Snell R²_CS（二分类/生存）或调整 R²（连续结局）",
+				hintEn: "Conservative R²_CS (e.g. 0.10–0.288 for binary, 0.051 for survival; smaller R² requires LARGER N)",
+				hintZh: "建议保守取值（R² 越小信噪比越低，控制过拟合所需的样本量反而越大；支持网格输入）",
+				type: "number",
+				defaultValue: .1,
+				min: .005,
+				max: .95,
+				step: .02,
+				allowGrid: true,
+				visibleWhen: (v) => String(v.modelStage ?? "binary_development") !== "binary_external_validation"
+			},
+			{
+				key: "shrinkageTarget",
+				labelEn: "Target Global Shrinkage Factor (S ≥ 0.90)",
+				labelZh: "目标全局收缩因子（S ≥ 0.90 控制过拟合 ≤ 10%）",
+				hintEn: "0.90 is the TRIPOD+AI / Riley standard (≤ 10% predictor effect overfitting)",
+				hintZh: "0.90 为 Riley / BMJ 指南推荐标准（代表预测系数过拟合不超过 10%）",
+				type: "number",
+				defaultValue: .9,
+				min: .7,
+				max: .99,
+				step: .02,
+				visibleWhen: (v) => String(v.modelStage ?? "binary_development") !== "binary_external_validation"
+			},
+			{
+				key: "prevalencePhi",
+				labelEn: "Outcome Event Prevalence / Incidence Proportion (φ)",
+				labelZh: "目标人群结局事件发生率 / 患病率 (φ)",
+				hintEn: "Overall outcome proportion in cohort (e.g. 0.174 or 0.25)",
+				hintZh: "目标开发或验证队列中的结局事件比例（如 0.174 或 0.25；支持网格输入）",
+				type: "number",
+				defaultValue: .25,
+				min: .005,
+				max: .99,
+				step: .02,
+				allowGrid: true,
+				visibleWhen: (v) => {
+					const st = String(v.modelStage ?? "binary_development");
+					return st === "binary_development" || st === "binary_external_validation";
+				}
+			},
+			{
+				key: "eventRatePerTime",
+				labelEn: "Mean Event Hazard Rate per Unit Time (λ_rate)",
+				labelZh: "单位时间平均结局事件发生率 (λ_rate)",
+				hintEn: "Events per person-year (e.g. 0.065 events/person-year in Riley 2020 BMJ Example 2)",
+				hintZh: "每人年事件发生率（如 Riley 2020 BMJ 算例中每年发生率 0.065）",
+				type: "number",
+				defaultValue: .065,
+				min: 5e-4,
+				max: 5,
+				step: .005,
+				visibleWhen: (v) => String(v.modelStage ?? "binary_development") === "survival_development"
+			},
+			{
+				key: "meanFollowUpTime",
+				labelEn: "Anticipated Mean Follow-Up Duration (t̄_fup)",
+				labelZh: "预期队列平均随访时长 (t̄_fup)",
+				hintEn: "Mean follow-up in years/months matching rate units (e.g. 2.07 years)",
+				hintZh: "与发生率时间单位一致的平均随访时长（如 2.07 年）",
+				type: "number",
+				defaultValue: 2.07,
+				min: .1,
+				max: 50,
+				step: .25,
+				visibleWhen: (v) => String(v.modelStage ?? "binary_development") === "survival_development"
+			},
+			{
+				key: "horizonTimepoint",
+				labelEn: "Primary Prediction Milestone Timepoint (t*)",
+				labelZh: "模型预测风险评估时间节点 (t*)",
+				hintEn: "Timepoint for risk prediction (e.g. 2-year or 5-year risk)",
+				hintZh: "预测模型输出个体风险的关键时间点（如 2 年或 5 年发病风险）",
+				type: "number",
+				defaultValue: 2,
+				min: .1,
+				max: 50,
+				step: .5,
+				visibleWhen: (v) => String(v.modelStage ?? "binary_development") === "survival_development"
+			},
+			{
+				key: "outcomeMeanIntercept",
+				labelEn: "Anticipated Outcome Mean in Population (μ_Y)",
+				labelZh: "目标人群连续结局总体均值 (μ_Y)",
+				hintEn: "Used in Criterion C4 so mean outcome 95% CI margin ≤ 10% of |μ_Y| (or ≤ 0.1·SD if μ_Y ≈ 0)",
+				hintZh: "用于准则 C4 确保总体均值截距 95% 置信误差不超过 10%",
+				type: "number",
+				defaultValue: 1.9,
+				min: -1e4,
+				max: 1e4,
+				step: .5,
+				visibleWhen: (v) => String(v.modelStage ?? "binary_development") === "continuous_development"
+			},
+			{
+				key: "outcomeSdY",
+				labelEn: "Anticipated Outcome Standard Deviation (σ_Y)",
+				labelZh: "目标人群连续结局总体标准差 (σ_Y)",
+				hintEn: "Population SD of continuous outcome Y (e.g. 0.6 L for FEV1 in Riley 2019)",
+				hintZh: "连续结局变量的总体标准差（如 Riley 2019 肺功能算例 SD = 0.6）",
+				type: "number",
+				defaultValue: .6,
+				min: .001,
+				max: 1e4,
+				step: .1,
+				visibleWhen: (v) => String(v.modelStage ?? "binary_development") === "continuous_development"
+			},
+			{
+				key: "anticipatedCStat",
+				labelEn: "Anticipated Validation C-Statistic / AUROC (C)",
+				labelZh: "外部验证集预期区分度 C 统计量 / AUROC (C)",
+				hintEn: "Expected validation AUROC (e.g. 0.75 or 0.80; determines linear-predictor spread & slope SE)",
+				hintZh: "外部验证队列预期 ROC AUC（如 0.75 或 0.80，决定线性预测值分布宽度与校准斜率标准误）",
+				type: "number",
+				defaultValue: .78,
+				min: .52,
+				max: .98,
+				step: .02,
+				allowGrid: true,
+				visibleWhen: (v) => String(v.modelStage ?? "binary_development") === "binary_external_validation"
+			},
+			{
+				key: "targetSlopeCiWidth",
+				labelEn: "Target 95% CI Full Width for Calibration Slope (w_slope)",
+				labelZh: "校准斜率（Calibration Slope）目标 95% 置信区间全宽 (w_slope)",
+				hintEn: "0.20 corresponds to 95% CI [0.90, 1.10] around ideal slope 1.0 (Riley 2024 BMJ recommendation)",
+				hintZh: "0.20 对应校准斜率 1.0 附近 [0.90, 1.10] 的目标精度（Riley 2024 BMJ 推荐标准）",
+				type: "number",
+				defaultValue: .2,
+				min: .05,
+				max: .8,
+				step: .05,
+				visibleWhen: (v) => String(v.modelStage ?? "binary_development") === "binary_external_validation"
+			},
+			{
+				key: "targetCStatCiWidth",
+				labelEn: "Target 95% CI Full Width for C-Statistic (w_C)",
+				labelZh: "区分度 C 统计量目标 95% 置信区间全宽 (w_C)",
+				hintEn: "0.10 corresponds to ±0.05 half-width on AUROC (Riley 2024 BMJ recommendation)",
+				hintZh: "0.10 对应 AUROC ±0.05 的置信半宽（Riley 2024 BMJ 推荐标准）",
+				type: "number",
+				defaultValue: .1,
+				min: .02,
+				max: .3,
+				step: .02,
+				visibleWhen: (v) => String(v.modelStage ?? "binary_development") === "binary_external_validation"
+			},
+			{
+				key: "confidenceLevel",
+				labelEn: "Precision Confidence Level (1 - α)",
+				labelZh: "区间估计精度置信水平 (1 - α)",
+				hintEn: "0.95 standard for Riley Criterion 3 / external validation CIs",
+				hintZh: "标准取 0.95（95% 置信区间精度）",
+				type: "number",
+				defaultValue: .95,
+				min: .8,
+				max: .999,
+				step: .01
+			},
+			{
+				key: "dropoutRate",
+				labelEn: "Missing Predictor / Incomplete Follow-Up Rate",
+				labelZh: "预测变量缺失或随访不完整比例",
+				hintEn: "0 to 0.50",
+				hintZh: "预留数据缺失比例（0 ~ 0.50）",
+				type: "number",
+				defaultValue: 0,
+				min: 0,
+				max: .5,
+				step: .05
+			}
+		],
+		evaluatePower: (n, params) => ({
+			power: Number(params.confidenceLevel ?? .95),
+			n1: n,
+			totalN: n,
+			effectSize: Number(params.r2Anticipated ?? params.anticipatedCStat ?? .1),
+			effectLabelEn: "Anticipated R² / C",
+			effectLabelZh: "预期 R² / C"
+		}),
+		directSampleSize: (params) => {
+			const stage = String(params.modelStage ?? "binary_development");
+			const conf = Math.min(.999, Math.max(.8, Number(params.confidenceLevel ?? .95)));
+			const zCrit = normalQuantile(1 - (1 - conf) / 2);
+			if (stage === "binary_development") {
+				const P = Math.max(1, Math.round(Number(params.candidateParamsP ?? 12)));
+				const phi = Math.min(.99, Math.max(.005, Number(params.prevalencePhi ?? .25)));
+				const S = Math.min(.99, Math.max(.6, Number(params.shrinkageTarget ?? .9)));
+				const r2Max = 1 - Math.exp(2 * (phi * Math.log(phi) + (1 - phi) * Math.log(1 - phi)));
+				const r2Cs = Math.min(.94 * r2Max, Math.max(.002, Number(params.r2Anticipated ?? .1)));
+				const nC1 = Math.ceil(P / ((S - 1) * Math.log(1 - r2Cs / S)));
+				const sC2 = r2Cs / (r2Cs + .05 * r2Max);
+				const nC2 = Math.ceil(P / ((sC2 - 1) * Math.log(1 - r2Cs / sC2)));
+				const nC3 = Math.ceil(Math.pow(zCrit / .05, 2) * phi * (1 - phi));
+				const finalN = Math.max(nC1, nC2, nC3);
+				const expectedEvents = Number((finalN * phi).toFixed(1));
+				const epp = Number((finalN * phi / P).toFixed(2));
+				const naive10EpvN = Math.ceil(10 * P / phi);
+				return {
+					power: conf,
+					n1: finalN,
+					totalN: finalN,
+					effectSize: Number(r2Cs.toFixed(4)),
+					effectLabelEn: "Cox-Snell R²_CS",
+					effectLabelZh: "Cox-Snell R²_CS",
+					extraMetrics: {
+						crit1ShrinkageN: nC1,
+						crit2OptimismN: nC2,
+						crit3RiskPrecisionN: nC3,
+						maxCoxSnellR2: Number(r2Max.toFixed(4)),
+						expectedEvents,
+						eventsPerParameterEPP: epp,
+						naive10EpvN
+					}
+				};
+			}
+			if (stage === "survival_development") {
+				const P = Math.max(1, Math.round(Number(params.candidateParamsP ?? 30)));
+				const S = Math.min(.99, Math.max(.6, Number(params.shrinkageTarget ?? .9)));
+				const rate = Math.max(1e-4, Number(params.eventRatePerTime ?? .065));
+				const meanFup = Math.max(.05, Number(params.meanFollowUpTime ?? 2.07));
+				const tStar = Math.max(.05, Number(params.horizonTimepoint ?? 2));
+				const eventFrac = Math.min(.98, rate * meanFup);
+				const lnL0PerN = eventFrac * Math.log(rate) - eventFrac;
+				const r2Max = Math.max(.15, Math.min(.99, 1 - Math.exp(2 * Math.min(-.08, lnL0PerN))));
+				const r2Cs = Math.min(.94 * r2Max, Math.max(.002, Number(params.r2Anticipated ?? .051)));
+				const nT1 = Math.ceil(P / ((S - 1) * Math.log(1 - r2Cs / S)));
+				const sT2 = r2Cs / (r2Cs + .05 * r2Max);
+				const nT2 = Math.ceil(P / ((sT2 - 1) * Math.log(1 - r2Cs / sT2)));
+				const cumInc = 1 - Math.exp(-rate * tStar);
+				const seFactor = Math.exp(-rate * tStar) * tStar * Math.sqrt(rate / meanFup);
+				const nT3 = Math.ceil(Math.pow(zCrit * seFactor / .05, 2));
+				const finalN = Math.max(nT1, nT2, nT3);
+				const expectedEvents = Math.round(finalN * eventFrac);
+				return {
+					power: conf,
+					n1: finalN,
+					totalN: finalN,
+					effectSize: Number(r2Cs.toFixed(4)),
+					effectLabelEn: "Cox-Snell R²_CS",
+					effectLabelZh: "Cox-Snell R²_CS",
+					extraMetrics: {
+						crit1ShrinkageN: nT1,
+						crit2OptimismN: nT2,
+						crit3CumIncPrecisionN: nT3,
+						cumIncidenceAtHorizon: Number(cumInc.toFixed(4)),
+						expectedEvents,
+						eventsPerParameterEPP: Number((expectedEvents / P).toFixed(2))
+					}
+				};
+			}
+			if (stage === "continuous_development") {
+				const P = Math.max(1, Math.round(Number(params.candidateParamsP ?? 25)));
+				const S = Math.min(.99, Math.max(.6, Number(params.shrinkageTarget ?? .9)));
+				const R2 = Math.min(.98, Math.max(.01, Number(params.r2Anticipated ?? .2)));
+				const muY = Number(params.outcomeMeanIntercept ?? 1.9);
+				const sdY = Math.max(1e-4, Number(params.outcomeSdY ?? .6));
+				let nC1 = P + 2;
+				if (P > 2) while (nC1 < 5e5) {
+					const r2App = ((nC1 - P - 1) * R2 + P) / (nC1 - 1);
+					if (1 + (P - 2) / (nC1 * Math.log(Math.max(1e-12, 1 - r2App))) >= S) break;
+					nC1++;
+				}
+				const nC2 = Math.ceil(1 + P * (1 - R2) / .05);
+				const alphaHalf = (1 - conf) / 2;
+				let dfC3 = 10;
+				while (dfC3 < 5e3 && Math.sqrt(dfC3 / chiSquareQuantile(alphaHalf, dfC3)) > 1.1) dfC3++;
+				const nC3 = dfC3 + P + 1;
+				const marginMean = Math.max(.1 * Math.abs(muY), .05 * sdY);
+				const residVar = sdY * sdY * (1 - R2);
+				let nC4 = P + 3;
+				while (nC4 < 5e5 && studentTQuantile(1 - alphaHalf, nC4 - P - 1) * Math.sqrt(residVar / nC4) > marginMean) nC4++;
+				const finalN = Math.max(nC1, nC2, nC3, nC4);
+				return {
+					power: conf,
+					n1: finalN,
+					totalN: finalN,
+					effectSize: Number(R2.toFixed(4)),
+					effectLabelEn: "Anticipated R²",
+					effectLabelZh: "预期决定系数 R²",
+					extraMetrics: {
+						crit1ShrinkageN: nC1,
+						crit2OptimismN: nC2,
+						crit3ResidualSdN: nC3,
+						crit4InterceptMeanN: nC4,
+						subjectsPerParameter: Number((finalN / P).toFixed(2))
+					}
+				};
+			}
+			const phi = Math.min(.95, Math.max(.01, Number(params.prevalencePhi ?? .25)));
+			const cStat = Math.min(.98, Math.max(.52, Number(params.anticipatedCStat ?? .78)));
+			const wSlope = Math.max(.04, Number(params.targetSlopeCiWidth ?? .2));
+			const wC = Math.max(.02, Number(params.targetCStatCiWidth ?? .1));
+			const seLnOeTarget = .2 / (2 * zCrit);
+			const nOe = Math.ceil((1 - phi) / (phi * seLnOeTarget * seLnOeTarget));
+			const sigmaLp = Math.SQRT2 * normalQuantile(cStat);
+			const expit = (x) => x >= 0 ? 1 / (1 + Math.exp(-x)) : Math.exp(x) / (1 + Math.exp(x));
+			let loA = -10;
+			let hiA = 10;
+			for (let it = 0; it < 32; it++) {
+				const mid = .5 * (loA + hiA);
+				if (gaussLegendreIntegrate((z) => expit(mid + sigmaLp * z) * normalPdf(z), -6, 6, 2) < phi) loA = mid;
+				else hiA = mid;
+			}
+			const a0 = .5 * (loA + hiA);
+			const i00 = gaussLegendreIntegrate((z) => {
+				const p = expit(a0 + sigmaLp * z);
+				return p * (1 - p) * normalPdf(z);
+			}, -6, 6, 2);
+			const i01 = gaussLegendreIntegrate((z) => {
+				const lp = a0 + sigmaLp * z;
+				const p = expit(lp);
+				return lp * p * (1 - p) * normalPdf(z);
+			}, -6, 6, 2);
+			const i11 = gaussLegendreIntegrate((z) => {
+				const lp = a0 + sigmaLp * z;
+				const p = expit(lp);
+				return lp * lp * p * (1 - p) * normalPdf(z);
+			}, -6, 6, 2);
+			const infoSlopePerSubject = Math.max(1e-6, i11 - i01 * i01 / Math.max(1e-9, i00));
+			const seSlopeTarget = wSlope / (2 * zCrit);
+			const nSlope = Math.ceil(1 / (infoSlopePerSubject * seSlopeTarget * seSlopeTarget));
+			const q1 = cStat / (2 - cStat);
+			const q2 = 2 * cStat * cStat / (1 + cStat);
+			const seCTarget = wC / (2 * zCrit);
+			let nC = 40;
+			while (nC < 5e5) {
+				const nEv = nC * phi;
+				const nNon = nC * (1 - phi);
+				const varC = (cStat * (1 - cStat) + (nEv - 1) * (q1 - cStat * cStat) + (nNon - 1) * (q2 - cStat * cStat)) / Math.max(1, nEv * nNon);
+				if (Math.sqrt(Math.max(0, varC)) <= seCTarget) break;
+				nC++;
+			}
+			const finalN = Math.max(nOe, nSlope, nC);
+			return {
+				power: conf,
+				n1: finalN,
+				totalN: finalN,
+				effectSize: Number(cStat.toFixed(4)),
+				effectLabelEn: "Validation C-Statistic",
+				effectLabelZh: "验证集 C 统计量",
+				extraMetrics: {
+					critOeRatioN: nOe,
+					critCalibrationSlopeN: nSlope,
+					critCStatisticN: nC,
+					expectedValidationEvents: Math.ceil(finalN * phi)
+				}
+			};
+		},
+		generateReport: (row, lang) => {
+			const p = row.params;
+			const m = row.extraMetrics ?? {};
+			const stage = String(p.modelStage ?? "binary_development");
+			if (lang === "zh") {
+				if (stage === "binary_development") return `依据 TRIPOD+AI 与 Riley et al. (2019 Stat Med / 2020 BMJ, pmsampsize) 二分类多变量临床预测模型最低样本量三项准则（取代传统 10 EPV 经验法则），在候选预测参数自由度 P = ${p.candidateParamsP}、结局发生率 φ = ${p.prevalencePhi}、预期 Cox-Snell R²_CS = ${row.effectSize}（最大理论上限 R²_max = ${m.maxCoxSnellR2}）条件下：准则 1（控制过拟合收缩因子 S ≥ ${p.shrinkageTarget}）需 ${m.crit1ShrinkageN} 例，准则 2（控制 Nagelkerke R² 乐观偏倚 ≤ 0.05）需 ${m.crit2OptimismN} 例，准则 3（总体风险截距 ±0.05 精度）需 ${m.crit3RiskPrecisionN} 例；取最大值后最低需开发样本 N = ${row.totalN} 例（预期结局事件 ${m.expectedEvents} 例，对应 EPP = ${m.eventsPerParameterEPP} 事件/参数，显著高于粗糙 10 EPV 估计的 ${m.naive10EpvN} 例）。`;
+				if (stage === "survival_development") return `依据 Riley et al. (2020 BMJ, pmsampsize type="s") 生存时间预后模型最低样本量准则，针对 P = ${p.candidateParamsP} 个候选参数、事件发生率 ${p.eventRatePerTime}/单位时间、平均随访 ${p.meanFollowUpTime}、预期 Cox-Snell R²_CS = ${row.effectSize}：准则 1（S ≥ ${p.shrinkageTarget}）需 ${m.crit1ShrinkageN} 例，准则 2（乐观偏倚 ≤ 0.05）需 ${m.crit2OptimismN} 例，准则 3（t* = ${p.horizonTimepoint} 累积发病率精度）需 ${m.crit3CumIncPrecisionN} 例；取最大值后共需最低样本 N = ${row.totalN} 例（预期终点事件 ${m.expectedEvents} 例，EPP = ${m.eventsPerParameterEPP}）。`;
+				if (stage === "continuous_development") return `依据 Riley et al. (2019 Stat Med Part I, pmsampsize type="c") 连续结局多变量预测模型四项准则（候选参数 P = ${p.candidateParamsP}，预期 R² = ${row.effectSize}，总体均值 ${p.outcomeMeanIntercept}，SD = ${p.outcomeSdY}）：准则 C1（收缩因子 S ≥ ${p.shrinkageTarget}）需 ${m.crit1ShrinkageN} 例，准则 C2（表观与调整 R² 差值 ≤ 0.05）需 ${m.crit2OptimismN} 例，准则 C3（残差标准差误差 ≤ 10%）需 ${m.crit3ResidualSdN} 例，准则 C4（总体均值截距精度）需 ${m.crit4InterceptMeanN} 例；综合最低样本量为 N = ${row.totalN} 例（每参数 ${m.subjectsPerParameter} 例受试者）。`;
+				return `依据 Riley et al. (2021 Stat Med / 2024 BMJ, pmvalsampsize) 临床预测模型外部验证队列精确样本量框架（结局发生率 φ = ${p.prevalencePhi}，预期 C 统计量 = ${row.effectSize}）：O/E 校准比精度需 ${m.critOeRatioN} 例，校准斜率 95% CI 宽度 ≤ ${p.targetSlopeCiWidth} 需 ${m.critCalibrationSlopeN} 例，C 统计量 95% CI 宽度 ≤ ${p.targetCStatCiWidth} 需 ${m.critCStatisticN} 例；综合外部验证最低样本量为 N = ${row.totalN} 例（预期验证集结局事件 ≥ ${m.expectedValidationEvents} 例）。`;
+			}
+			if (stage === "binary_development") return `Following TRIPOD+AI and Riley et al. (2019 Stat Med / 2020 BMJ, pmsampsize) for developing a multivariable binary prediction model with P = ${p.candidateParamsP} candidate parameters, outcome prevalence φ = ${p.prevalencePhi}, and anticipated Cox-Snell R²_CS = ${row.effectSize} (max R²_CS = ${m.maxCoxSnellR2}): Criterion 1 (global shrinkage S ≥ ${p.shrinkageTarget}) requires ${m.crit1ShrinkageN}, Criterion 2 (Nagelkerke R² optimism ≤ 0.05) requires ${m.crit2OptimismN}, and Criterion 3 (overall risk ±0.05 precision) requires ${m.crit3RiskPrecisionN}, yielding a minimum development sample size of N = ${row.totalN} (~${m.expectedEvents} events; EPP = ${m.eventsPerParameterEPP}, vs. ${m.naive10EpvN} under the 10-EPV rule).`;
+			if (stage === "survival_development") return `Following Riley et al. (2020 BMJ, pmsampsize type="s") for a time-to-event prognostic model with P = ${p.candidateParamsP} parameters, event rate ${p.eventRatePerTime}, mean follow-up ${p.meanFollowUpTime}, and anticipated Cox-Snell R²_CS = ${row.effectSize}: Criterion 1 (S ≥ ${p.shrinkageTarget}) requires ${m.crit1ShrinkageN}, Criterion 2 requires ${m.crit2OptimismN}, and Criterion 3 (milestone t* = ${p.horizonTimepoint} risk precision) requires ${m.crit3CumIncPrecisionN}, yielding minimum N = ${row.totalN} (~${m.expectedEvents} events, EPP = ${m.eventsPerParameterEPP}).`;
+			if (stage === "continuous_development") return `Following Riley et al. (2019 Stat Med Part I, pmsampsize type="c") for a continuous-outcome multivariable prediction model (P = ${p.candidateParamsP}, R² = ${row.effectSize}, mean = ${p.outcomeMeanIntercept}, SD = ${p.outcomeSdY}): Criterion C1 (shrinkage ≥ ${p.shrinkageTarget}) requires ${m.crit1ShrinkageN}, C2 (R² optimism ≤ 0.05) requires ${m.crit2OptimismN}, C3 (residual SD ±10% precision) requires ${m.crit3ResidualSdN}, and C4 (mean precision) requires ${m.crit4InterceptMeanN}, yielding minimum N = ${row.totalN} (${m.subjectsPerParameter} subjects/parameter).`;
+			return `Following Riley et al. (2021 Stat Med / 2024 BMJ, pmvalsampsize) for external validation of a binary prediction model (prevalence φ = ${p.prevalencePhi}, anticipated C-statistic = ${row.effectSize}): precise O/E estimation requires ${m.critOeRatioN}, calibration slope 95% CI width ≤ ${p.targetSlopeCiWidth} requires ${m.critCalibrationSlopeN}, and C-statistic 95% CI width ≤ ${p.targetCStatCiWidth} requires ${m.critCStatisticN}, yielding a minimum validation cohort of N = ${row.totalN} (≥ ${m.expectedValidationEvents} events).`;
+		},
+		generateRCode: (row) => {
+			const p = row.params;
+			const stage = String(p.modelStage ?? "binary_development");
+			if (stage === "binary_development") return `# R / CRAN Verification: Riley Multivariable Binary Prediction Model (pmsampsize)
+# install.packages("pmsampsize")
+P <- ${p.candidateParamsP}; phi <- ${p.prevalencePhi}; r2_cs <- ${row.effectSize}; S <- ${p.shrinkageTarget}
+r2_max <- 1 - exp(2 * (phi * log(phi) + (1 - phi) * log(1 - phi)))
+n_c1 <- ceiling(P / ((S - 1) * log(1 - r2_cs / S)))
+s_c2 <- r2_cs / (r2_cs + 0.05 * r2_max)
+n_c2 <- ceiling(P / ((s_c2 - 1) * log(1 - r2_cs / s_c2)))
+n_c3 <- ceiling((qnorm(1 - (1 - ${p.confidenceLevel}) / 2) / 0.05)^2 * phi * (1 - phi))
+cat(sprintf("Riley Binary CPM: C1=%d, C2=%d, C3=%d -> Final N = %d\\n", n_c1, n_c2, n_c3, max(n_c1, n_c2, n_c3)))
+# Cross-check: pmsampsize::pmsampsize(type = "b", csrsquared = r2_cs, parameters = P, prevalence = phi, shrinkage = S)`;
+			if (stage === "continuous_development") return `# R / CRAN Verification: Riley Continuous Prediction Model (pmsampsize)
+# pmsampsize::pmsampsize(type = "c", rsquared = ${row.effectSize}, parameters = ${p.candidateParamsP}, intercept = ${p.outcomeMeanIntercept}, sd = ${p.outcomeSdY}, shrinkage = ${p.shrinkageTarget})
+cat("Minimum Continuous CPM Sample Size N =", ${row.totalN}, "\\n")`;
+			if (stage === "survival_development") return `# R / CRAN Verification: Riley Survival Prediction Model (pmsampsize)
+# pmsampsize::pmsampsize(type = "s", csrsquared = ${row.effectSize}, parameters = ${p.candidateParamsP}, rate = ${p.eventRatePerTime}, timepoint = ${p.horizonTimepoint}, meanfup = ${p.meanFollowUpTime}, shrinkage = ${p.shrinkageTarget})
+cat("Minimum Survival CPM Sample Size N =", ${row.totalN}, "\\n")`;
+			return `# R / CRAN Verification: Riley External Validation Sample Size (pmvalsampsize)
+# pmvalsampsize::pmvalsampsize(type = "b", prevalence = ${p.prevalencePhi}, cstatistic = ${row.effectSize}, lpnormal = c(0, sqrt(2)*qnorm(${row.effectSize})))
+cat("Minimum External Validation Sample Size N =", ${row.totalN}, "\\n")`;
+		},
+		generatePythonCode: (row) => {
+			const p = row.params;
+			const stage = String(p.modelStage ?? "binary_development");
+			if (stage === "binary_development") return `# Python (SciPy) Verification: Riley Binary Prediction Model Criteria 1-3
+import math
+from scipy.stats import norm
+
+P, phi, r2_cs, S = ${p.candidateParamsP}, ${p.prevalencePhi}, ${row.effectSize}, ${p.shrinkageTarget}
+r2_max = 1.0 - math.exp(2.0 * (phi * math.log(phi) + (1.0 - phi) * math.log(1.0 - phi)))
+n1 = math.ceil(P / ((S - 1.0) * math.log(1.0 - r2_cs / S)))
+s2 = r2_cs / (r2_cs + 0.05 * r2_max)
+n2 = math.ceil(P / ((s2 - 1.0) * math.log(1.0 - r2_cs / s2)))
+z = norm.ppf(1.0 - (1.0 - ${p.confidenceLevel}) / 2.0)
+n3 = math.ceil((z / 0.05) ** 2 * phi * (1.0 - phi))
+print(f"C1={n1}, C2={n2}, C3={n3} -> Final Minimum N = {max(n1, n2, n3)}")`;
+			return `# Python Verification Summary: Riley Prediction Model (${stage})
+print("Required Minimum Sample Size N =", ${row.totalN})`;
+		},
+		references: [
+			{
+				authors: "Riley RD, Ensor J, Snell KIE, Harrell FE Jr, Martin GP, Reitsma JB, Moons KGM, Collins GS, van Smeden M",
+				year: 2020,
+				title: "Calculating the sample size required for developing a clinical prediction model",
+				journal: "BMJ 368:m441"
+			},
+			{
+				authors: "Riley RD, Snell KIE, Ensor J, Burke DL, Harrell FE Jr, Moons KGM, Collins GS",
+				year: 2019,
+				title: "Minimum sample size for developing a multivariable prediction model: PART I (continuous) & PART II (binary and time-to-event outcomes)",
+				journal: "Statistics in Medicine 38(7):1262-1296"
+			},
+			{
+				authors: "Riley RD, Snell KIE, Archer L, Ensor J, Debray TPA, Stevens RJ, Whittle R, Collins GS",
+				year: 2024,
+				title: "Evaluation of clinical prediction models (part 3): calculating the sample size required for an external validation study",
+				journal: "BMJ 384:e074821"
+			}
+		]
+	},
+	{
+		id: "simon-two-stage-phase2",
+		categoryId: "domain-adaptive-bayesian",
+		nameEn: "Simon's Two-Stage Phase II Single-Arm Design (Exact Optimal, Minimax & Admissible)",
+		nameZh: "Simon 两阶段 II 期单臂肿瘤临床试验精确设计（Optimal 最优 / Minimax 极小化最大样本 / Admissible）",
+		summaryEn: "Exact discrete binomial enumeration for Phase II single-arm futility-stopping trials (Simon 1989 Controlled Clinical Trials; Jung et al. 2004), returning exact Stage-1 futility threshold r₁/n₁, final threshold r/n, expected sample size under H₀ EN(p₀), and early-stopping probability PET(p₀).",
+		summaryZh: "精确枚举二项分布求解肿瘤与罕见病 II 期单臂两阶段无效早停设计（对标 Simon 1989 Table 1-2 / CRAN clinfun::ph2simon 与 Jung 2004 Admissible 折衷准则）：输出第一阶段早停界值 r₁/n₁、总判效界值 r/n、无效假设下期望样本量 EN(p₀) 及早期终止概率 PET(p₀)。",
+		formulaLatex: "R(p) = \\sum_{x_1=r_1+1}^{n_1} \\binom{n_1}{x_1}p^{x_1}(1-p)^{n_1-x_1} P\\!\\left(X_2 \\ge r + 1 - x_1\\right), \\quad \\operatorname{EN}(p_0) = n_1 + \\big(1 - P_0(X_1 \\le r_1)\\big)(n - n_1)",
+		supportedTargets: ["sample_size", "power"],
+		minN1: 5,
+		parameters: [
+			{
+				key: "designCriterion",
+				labelEn: "Two-Stage Optimization Criterion",
+				labelZh: "两阶段设计最优化准则",
+				hintEn: "Optimal minimizes EN(p₀); Minimax minimizes max N; Admissible balances 0.5·N + 0.5·EN(p₀)",
+				hintZh: "Optimal 最小化无效药物期望受试者数 EN(p₀)；Minimax 最小化最大总样本量 N；Admissible 兼顾两者折衷",
+				type: "select",
+				defaultValue: "optimal",
+				options: [
+					{
+						value: "optimal",
+						labelEn: "Simon Optimal Design — Minimize Expected Sample Size EN(p₀) under Null",
+						labelZh: "Simon Optimal 最优设计 — 最小化无效假设下期望样本量 EN(p₀)"
+					},
+					{
+						value: "minimax",
+						labelEn: "Simon Minimax Design — Minimize Maximum Total Sample Size N",
+						labelZh: "Simon Minimax 设计 — 最小化最大总入组样本量 N"
+					},
+					{
+						value: "admissible",
+						labelEn: "Jung (2004) Admissible Balanced Design (q = 0.5 Compromise)",
+						labelZh: "Jung (2004) Admissible 容许均衡折衷设计 (q = 0.5)"
+					}
+				]
+			},
+			{
+				key: "power",
+				labelEn: "Target Power (1 - β)",
+				labelZh: "目标统计把握度 (1 - β)",
+				hintEn: "0.80 or 0.90 typical for Phase II oncology trials",
+				hintZh: "II 期探索性肿瘤试验常用 0.80 或 0.90（支持网格输入）",
+				type: "number",
+				defaultValue: .8,
+				min: .5,
+				max: .99,
+				step: .05,
+				allowGrid: true,
+				hideWhenTarget: "power"
+			},
+			{
+				key: "alpha",
+				labelEn: "One-Sided Type-I Error Alpha (α)",
+				labelZh: "单侧显著性检验水准 (α)",
+				hintEn: "0.05 or 0.10 standard one-sided Phase II Type-I error",
+				hintZh: "II 期单臂试验常取单侧 α = 0.05 或 0.10",
+				type: "number",
+				defaultValue: .05,
+				min: .005,
+				max: .25,
+				step: .025,
+				allowGrid: true
+			},
+			{
+				key: "p0Unacceptable",
+				labelEn: "Unacceptable Null Response Rate (p₀)",
+				labelZh: "不可接受的历史无效客观缓解率 (p₀)",
+				hintEn: "Response rate below which therapy is uninteresting (e.g. 0.10 or 0.20)",
+				hintZh: "若真实缓解率 ≤ p₀ 则认为药物无开发价值（如 0.10 或 0.20）",
+				type: "number",
+				defaultValue: .1,
+				min: .01,
+				max: .9,
+				step: .05,
+				allowGrid: true
+			},
+			{
+				key: "p1Desirable",
+				labelEn: "Target Desirable Response Rate (p₁ > p₀)",
+				labelZh: "目标预期有效客观缓解率 (p₁ > p₀)",
+				hintEn: "Clinically promising response rate warranting Phase III (e.g. 0.30 or 0.40)",
+				hintZh: "具有临床进一步开发价值的目标缓解率（如 0.30 或 0.40；支持网格输入）",
+				type: "number",
+				defaultValue: .3,
+				min: .05,
+				max: .98,
+				step: .05,
+				allowGrid: true
+			},
+			{
+				key: "n1",
+				labelEn: "Fixed Maximum Total Sample Size (N, for Power Mode)",
+				labelZh: "固定两阶段最大总样本量（N，求解把握度模式）",
+				hintEn: "Total Stage 1 + Stage 2 sample size N when solving for maximum achievable 2-stage power",
+				hintZh: "反向评估把握度时的两阶段最大总样本量 N",
+				type: "number",
+				defaultValue: 29,
+				min: 5,
+				max: 260,
+				step: 1,
+				allowGrid: true,
+				hideWhenTarget: "sample_size"
+			},
+			{
+				key: "dropoutRate",
+				labelEn: "Non-Evaluable Subject Rate",
+				labelZh: "疗效不可评估受试者预留比例",
+				hintEn: "0 to 0.30",
+				hintZh: "预留不可评估脱落比例（0 ~ 0.30）",
+				type: "number",
+				defaultValue: 0,
+				min: 0,
+				max: .4,
+				step: .05
+			}
+		],
+		evaluatePower: (maxTotalN, params) => {
+			const p0 = Number(params.p0Unacceptable ?? .1);
+			const p1 = Math.max(p0 + .03, Number(params.p1Desirable ?? .3));
+			const sol = enumerateSimonTwoStage(p0, p1, Number(params.alpha ?? .05), .8, String(params.designCriterion ?? "optimal"), maxTotalN);
+			return {
+				power: sol.powerActual,
+				n1: sol.n1,
+				n2: sol.n - sol.n1,
+				totalN: sol.n,
+				effectSize: Number((p1 - p0).toFixed(4)),
+				effectLabelEn: "Response Gain (p₁ - p₀)",
+				effectLabelZh: "缓解率提升 (p₁ - p₀)",
+				extraMetrics: {
+					stage1FutilityRule: `Stop if <= ${sol.r1} / ${sol.n1}`,
+					finalEfficacyRule: `>= ${sol.r + 1} / ${sol.n} (r = ${sol.r})`,
+					expectedN_H0: Number(sol.en0.toFixed(2)),
+					pet_H0: Number(sol.pet0.toFixed(4)),
+					actualAlpha: Number(sol.alphaActual.toFixed(4))
+				}
+			};
+		},
+		directSampleSize: (params) => {
+			const p0 = Number(params.p0Unacceptable ?? .1);
+			const p1 = Math.max(p0 + .03, Number(params.p1Desirable ?? .3));
+			const sol = enumerateSimonTwoStage(p0, p1, Number(params.alpha ?? .05), Number(params.power ?? .8), String(params.designCriterion ?? "optimal"));
+			return {
+				power: sol.powerActual,
+				n1: sol.n1,
+				n2: sol.n - sol.n1,
+				totalN: sol.n,
+				effectSize: Number((p1 - p0).toFixed(4)),
+				effectLabelEn: "Response Gain (p₁ - p₀)",
+				effectLabelZh: "缓解率提升 (p₁ - p₀)",
+				extraMetrics: {
+					stage1BoundaryR1: sol.r1,
+					finalBoundaryR: sol.r,
+					stage1FutilityRule: `Stop if <= ${sol.r1} / ${sol.n1}`,
+					finalEfficacyRule: `>= ${sol.r + 1} / ${sol.n} (r = ${sol.r})`,
+					expectedN_H0: Number(sol.en0.toFixed(2)),
+					pet_H0: Number(sol.pet0.toFixed(4)),
+					actualAlpha: Number(sol.alphaActual.toFixed(4))
+				}
+			};
+		},
+		generateReport: (row, lang) => {
+			const p = row.params;
+			const m = row.extraMetrics ?? {};
+			const critLabel = String(p.designCriterion ?? "optimal").toUpperCase();
+			if (lang === "zh") return `依据 Simon (1989) 两阶段 II 期单臂精确二项设计（${critLabel} 准则），检验无效缓解率 H₀: p ≤ ${p.p0Unacceptable} 对比目标缓解率 H₁: p ≥ ${p.p1Desirable}（单侧 α = ${row.alpha}，实际 I 类错误 ${m.actualAlpha}）：第一阶段入组 n₁ = ${row.n1} 例，若客观缓解例数 ≤ r₁ = ${m.stage1BoundaryR1 ?? String(m.stage1FutilityRule)} 则因无效提前终止试验（H₀ 下早停概率 PET = ${m.pet_H0}）；否则第二阶段继续入组 n₂ = ${row.n2} 例至最大总样本量 N = ${row.totalN} 例，若累计缓解例数 ≥ ${Number(m.finalBoundaryR ?? 0) + 1} 例（> r = ${m.finalBoundaryR}）则判定达到主要疗效终点，实际把握度为 ${(row.achievedPower * 100).toFixed(2)}%，无效假设下期望受试者数 EN(p₀) = ${m.expectedN_H0} 例。`;
+			return `Using Simon's (1989) exact two-stage Phase II design (${critLabel} criterion) testing H₀: p ≤ ${p.p0Unacceptable} versus H₁: p ≥ ${p.p1Desirable} at one-sided α = ${row.alpha} (actual α = ${m.actualAlpha}): enroll n₁ = ${row.n1} patients in Stage 1 and stop early for futility if responses are ≤ r₁ = ${m.stage1BoundaryR1} (early termination probability PET(p₀) = ${m.pet_H0}); otherwise enroll n₂ = ${row.n2} additional patients to a maximum total of N = ${row.totalN} and reject H₀ if total responses are ≥ ${Number(m.finalBoundaryR ?? 0) + 1} (> r = ${m.finalBoundaryR}), achieving ${(row.achievedPower * 100).toFixed(2)}% power with expected sample size EN(p₀) = ${m.expectedN_H0}.`;
+		},
+		generateRCode: (row) => {
+			const p = row.params;
+			const m = row.extraMetrics ?? {};
+			const r1 = Number(m.stage1BoundaryR1 ?? 1);
+			const r = Number(m.finalBoundaryR ?? 5);
+			return `# R / CRAN Verification: Simon's Two-Stage Phase II Exact Binomial Design
+# Cross-check with CRAN clinfun: clinfun::ph2simon(${p.p0Unacceptable}, ${p.p1Desirable}, pa = ${row.alpha}, pb = ${(1 - row.targetPower).toFixed(3)})
+n1 <- ${row.n1}; n2 <- ${row.n2}; n <- ${row.totalN}; r1 <- ${r1}; r <- ${r}
+p0 <- ${p.p0Unacceptable}; p1 <- ${p.p1Desirable}
+rej_prob <- function(p) {
+  x1 <- (r1 + 1):n1
+  sum(dbinom(x1, n1, p) * pbinom(pmax(0, r + 1 - x1) - 1, n2, p, lower.tail = FALSE))
+}
+pet0 <- pbinom(r1, n1, p0)
+en0 <- n1 + (1 - pet0) * n2
+cat(sprintf("Simon Design (%d/%d, %d/%d): Type-I=%.4f, Power=%.4f, EN(p0)=%.2f, PET(p0)=%.4f\\n",
+            r1, n1, r, n, rej_prob(p0), rej_prob(p1), en0, pet0))`;
+		},
+		generatePythonCode: (row) => {
+			const p = row.params;
+			const m = row.extraMetrics ?? {};
+			const r1 = Number(m.stage1BoundaryR1 ?? 1);
+			const r = Number(m.finalBoundaryR ?? 5);
+			return `# Python (SciPy) Verification: Simon's Two-Stage Exact Binomial Probabilities
+import numpy as np
+from scipy.stats import binom
+
+n1, n2, n, r1, r = ${row.n1}, ${row.n2}, ${row.totalN}, ${r1}, ${r}
+p0, p1 = ${p.p0Unacceptable}, ${p.p1Desirable}
+
+def reject_prob(p):
+    xs = np.arange(r1 + 1, n1 + 1)
+    need2 = np.maximum(0, r + 1 - xs)
+    return float(np.sum(binom.pmf(xs, n1, p) * (1.0 - binom.cdf(need2 - 1, n2, p))))
+
+pet0 = float(binom.cdf(r1, n1, p0))
+en0 = n1 + (1.0 - pet0) * n2
+print(f"Type-I={reject_prob(p0):.4f}, Power={reject_prob(p1):.4f}, EN(p0)={en0:.2f}, PET(p0)={pet0:.4f}")`;
+		},
+		references: [{
+			authors: "Simon R",
+			year: 1989,
+			title: "Optimal two-stage designs for phase II clinical trials",
+			journal: "Controlled Clinical Trials 10(1):1-10"
+		}, {
+			authors: "Jung SH, Lee T, Kim K, George SL",
+			year: 2004,
+			title: "Admissible two-stage designs for phase II cancer clinical trials",
+			journal: "Statistics in Medicine 23(4):561-569"
+		}]
+	},
+	{
+		id: "ordinal-proportional-odds",
+		categoryId: "domain-proportions",
+		nameEn: "Ordered Categorical Proportional-Odds Logistic Model (Whitehead 1993 · mRS / WHO Scale)",
+		nameZh: "有序多分类比例优势比（Proportional-Odds）临床量表样本量（Whitehead 1993 · 卒中 mRS / WHO 量表）",
+		summaryEn: "Sample size and power for ordered categorical clinical scales (e.g., 6/7-level stroke Modified Rankin Scale, WHO ordinal recovery scale, pain Likert scores) under the proportional-odds cumulative logit / tied Wilcoxon-Mann-Whitney score test (Whitehead 1993; CRAN Hmisc::posamsize).",
+		summaryZh: "针对脑卒中改良 Rankin 量表（mRS 0-6 级）、重症临床转归有序量表、疼痛分级等有序分类终点：按 Whitehead (1993, Statistics in Medicine; CRAN Hmisc::posamsize) 累积 Logit 比例优势比（Common OR）得分检验与结校正效率因子 (1 - ∑p̄_j³) 计算精确样本量（支持优效/差异与非劣效）。",
+		formulaLatex: "V = \\frac{n_1 n_2}{3(n_1 + n_2)}\\left(1 - \\sum_{j=1}^K \\bar{p}_j^3\\right), \\quad Z = |\\ln(\\text{OR}) - \\ln(\\text{OR}_0)|\\sqrt{V}",
+		supportedTargets: [
+			"sample_size",
+			"power",
+			"effect_size"
+		],
+		effectParamKey: "commonOddsRatio",
+		effectSearchBounds: () => [1.05, 15],
+		minN1: 6,
+		parameters: [
+			{
+				key: "hypothesis",
+				labelEn: "Hypothesis Framework",
+				labelZh: "假设检验类型",
+				hintEn: "Two-sided inequality (OR ≠ 1) or one-sided ordinal non-inferiority (OR > OR_NI)",
+				hintZh: "常规比例优势比差异检验（OR ≠ 1）或有序终点单侧非劣效检验（OR > OR_NI）",
+				type: "select",
+				defaultValue: "inequality",
+				options: [{
+					value: "inequality",
+					labelEn: "Inequality / Shift Superiority (H₀: OR = 1)",
+					labelZh: "有序分布偏移优效/差异检验 (H₀: OR = 1)"
+				}, {
+					value: "non_inferiority",
+					labelEn: "Ordinal Non-Inferiority (H₀: OR ≤ OR_NI)",
+					labelZh: "有序量表非劣效检验 (H₀: OR ≤ OR_NI)"
+				}]
+			},
+			{
+				key: "ordinalProfile",
+				labelEn: "Control Arm Reference Category Distribution",
+				labelZh: "对照组有序类别先验概率分布特征",
+				hintEn: "Standard clinical scale reference profile or uniform K-category scale",
+				hintZh: "经典临床量表对照组分布或 K 分类近似均匀分布（决定结损耗因子 1 - ∑p̄³）",
+				type: "select",
+				defaultValue: "mrs_stroke_6cat",
+				options: [
+					{
+						value: "mrs_stroke_6cat",
+						labelEn: "Acute Stroke Modified Rankin Scale (6-Level mRS 0–5+6: 9%, 14%, 16%, 17%, 21%, 23%)",
+						labelZh: "急性缺血性卒中 mRS 6 级分布 (0-5/6: 9%, 14%, 16%, 17%, 21%, 23%)"
+					},
+					{
+						value: "who_clinical_5cat",
+						labelEn: "Respiratory / Infectious 5-Category Clinical Status (20%, 30%, 25%, 15%, 10%)",
+						labelZh: "感染/呼吸重症 5 级临床转归量表 (20%, 30%, 25%, 15%, 10%)"
+					},
+					{
+						value: "whitehead_4cat",
+						labelEn: "Whitehead (1993) Table I 4-Category Skewed Scale (10%, 20%, 30%, 40%)",
+						labelZh: "Whitehead (1993) Table I 经典 4 级偏态量表 (10%, 20%, 30%, 40%)"
+					},
+					{
+						value: "uniform_k_cat",
+						labelEn: "Balanced Equal-Probability K-Category Scale (p_j = 1/K)",
+						labelZh: "等概率均衡 K 级有序量表 (p_j = 1/K，自定义级数 K)"
+					}
+				]
+			},
+			{
+				key: "numCategoriesK",
+				labelEn: "Number of Ordered Categories (K)",
+				labelZh: "有序分类总等级数 (K)",
+				hintEn: "Number of ordered levels when using Uniform K-Category profile (e.g. K = 3, 5, 7)",
+				hintZh: "等概率模式下有序量表的总等级数（K 越大越接近连续无结秩和检验）",
+				type: "number",
+				defaultValue: 5,
+				min: 3,
+				max: 15,
+				step: 1,
+				allowGrid: true,
+				visibleWhen: (v) => String(v.ordinalProfile ?? "mrs_stroke_6cat") === "uniform_k_cat"
+			},
+			{
+				key: "power",
+				labelEn: "Target Power (1 - β)",
+				labelZh: "目标统计把握度 (1 - β)",
+				hintEn: "0.80 or 0.90 (supports multi-grid e.g. 0.80, 0.90)",
+				hintZh: "常用 0.80 或 0.90",
+				type: "number",
+				defaultValue: .8,
+				min: .4,
+				max: .999,
+				step: .05,
+				allowGrid: true,
+				hideWhenTarget: "power"
+			},
+			{
+				key: "alpha",
+				labelEn: "Significance Level (α)",
+				labelZh: "检验水准 (α)",
+				hintEn: "0.05 two-sided for inequality; 0.025 one-sided for non-inferiority",
+				hintZh: "双侧差异检验常取 0.05；单侧非劣效常取 0.025",
+				type: "number",
+				defaultValue: .05,
+				min: 1e-4,
+				max: .25,
+				step: .005,
+				allowGrid: true
+			},
+			{
+				key: "commonOddsRatio",
+				labelEn: "Expected Common Proportional Odds Ratio (OR > 1 Favorable Shift)",
+				labelZh: "预期共同比例优势比（Common OR > 1 代表向更佳等级偏移）",
+				hintEn: "e.g. OR = 1.50 or 1.65 in stroke thrombectomy/thrombolysis mRS shift trials; 1.0 for NI under equal effect",
+				hintZh: "如卒中 mRS 序贯偏移试验常取 OR = 1.45~1.75；非劣效设计等疗效假设可填 1.0",
+				type: "number",
+				defaultValue: 1.6,
+				min: .5,
+				max: 20,
+				step: .1,
+				allowGrid: true,
+				hideWhenTarget: "effect_size"
+			},
+			{
+				key: "niMarginOr",
+				labelEn: "Non-Inferiority Margin Odds Ratio (OR_NI < 1)",
+				labelZh: "有序非劣效界值优势比 (OR_NI < 1)",
+				hintEn: "Lowest acceptable common OR (e.g. 0.75 or 0.80)",
+				hintZh: "临床可接受的最低比例优势比下界（如 0.75 或 0.80）",
+				type: "number",
+				defaultValue: .75,
+				min: .2,
+				max: .98,
+				step: .05,
+				visibleWhen: (v) => String(v.hypothesis ?? "inequality") === "non_inferiority"
+			},
+			{
+				key: "allocationRatio",
+				labelEn: "Allocation Ratio (k = n₂ / n₁)",
+				labelZh: "样本分配比 (k = n₂ / n₁)",
+				hintEn: "1.0 for 1:1 randomization",
+				hintZh: "1.0 为 1:1 随机分组",
+				type: "number",
+				defaultValue: 1,
+				min: .2,
+				max: 5,
+				step: .1
+			},
+			{
+				key: "n1",
+				labelEn: "Control Group Sample Size (n₁)",
+				labelZh: "对照组样本量 (n₁)",
+				hintEn: "Control arm subjects when solving for Power or MDES",
+				hintZh: "求解把握度或最小可检出 OR 时的对照组样本数",
+				type: "number",
+				defaultValue: 220,
+				min: 6,
+				max: 5e4,
+				step: 10,
+				allowGrid: true,
+				hideWhenTarget: "sample_size"
+			},
+			{
+				key: "dropoutRate",
+				labelEn: "Expected Dropout / Missing Follow-Up Rate",
+				labelZh: "预期失访/脱落率",
+				hintEn: "0 to 0.50",
+				hintZh: "0 ~ 0.50",
+				type: "number",
+				defaultValue: .05,
+				min: 0,
+				max: .5,
+				step: .05
+			}
+		],
+		evaluatePower: (n1Input, params) => {
+			const n1 = Math.max(6, Math.round(n1Input));
+			const ratio = Math.max(.1, Number(params.allocationRatio ?? 1));
+			const n2 = Math.max(6, Math.ceil(n1 * ratio));
+			const totalN = n1 + n2;
+			const hyp = String(params.hypothesis ?? "inequality");
+			const alpha = Math.min(.4, Math.max(1e-8, Number(params.alpha ?? .05)));
+			const orTrue = Math.max(.05, Number(params.commonOddsRatio ?? 1.6));
+			const profile = String(params.ordinalProfile ?? "mrs_stroke_6cat");
+			let p1Vec;
+			if (profile === "mrs_stroke_6cat") p1Vec = [
+				.09,
+				.14,
+				.16,
+				.17,
+				.21,
+				.23
+			];
+			else if (profile === "who_clinical_5cat") p1Vec = [
+				.2,
+				.3,
+				.25,
+				.15,
+				.1
+			];
+			else if (profile === "whitehead_4cat") p1Vec = [
+				.1,
+				.2,
+				.3,
+				.4
+			];
+			else {
+				const K = Math.max(3, Math.min(15, Math.round(Number(params.numCategoriesK ?? 5))));
+				p1Vec = new Array(K).fill(1 / K);
+			}
+			const p2Vec = [];
+			let cum1Prev = 0;
+			let cum2Prev = 0;
+			for (let j = 0; j < p1Vec.length; j++) if (j === p1Vec.length - 1) p2Vec.push(Math.max(0, 1 - cum2Prev));
+			else {
+				const cum1 = Math.min(.999999, cum1Prev + p1Vec[j]);
+				const cum2 = orTrue * cum1 / (1 - cum1 + orTrue * cum1);
+				p2Vec.push(Math.max(0, cum2 - cum2Prev));
+				cum1Prev = cum1;
+				cum2Prev = cum2;
+			}
+			const w1 = n1 / totalN;
+			const w2 = n2 / totalN;
+			let sumBarP3 = 0;
+			for (let j = 0; j < p1Vec.length; j++) {
+				const pBar = w1 * p1Vec[j] + w2 * p2Vec[j];
+				sumBarP3 += pBar * pBar * pBar;
+			}
+			const efficiencyFactor = Math.max(.05, 1 - sumBarP3);
+			const fisherV = n1 * n2 / (3 * totalN) * efficiencyFactor;
+			let pwr;
+			if (hyp === "non_inferiority") {
+				const orNi = Math.min(.99, Math.max(.1, Number(params.niMarginOr ?? .75)));
+				const deltaTheta = Math.log(orTrue) - Math.log(orNi);
+				const zCrit = normalQuantile(1 - alpha);
+				pwr = normalCdf(deltaTheta * Math.sqrt(fisherV) - zCrit);
+			} else {
+				const deltaTheta = Math.abs(Math.log(orTrue));
+				const zCrit = normalQuantile(1 - alpha / 2);
+				const zSignal = deltaTheta * Math.sqrt(fisherV);
+				pwr = 1 - normalCdf(zCrit - zSignal) + normalCdf(-zCrit - zSignal);
+			}
+			return {
+				power: Math.min(1, Math.max(0, pwr)),
+				n1,
+				n2,
+				totalN,
+				effectSize: Number(orTrue.toFixed(4)),
+				effectLabelEn: "Common Odds Ratio",
+				effectLabelZh: "共同优势比 OR",
+				extraMetrics: {
+					categoriesK: p1Vec.length,
+					ordinalEfficiencyFactor: Number(efficiencyFactor.toFixed(4)),
+					relativeSavingsVsDichotomyPct: Number((Math.max(0, (efficiencyFactor - .75) / efficiencyFactor) * 100).toFixed(1))
+				}
+			};
+		},
+		generateReport: (row, lang) => {
+			const p = row.params;
+			const m = row.extraMetrics ?? {};
+			const isNi = String(p.hypothesis ?? "inequality") === "non_inferiority";
+			if (lang === "zh") return `依据有序多分类比例优势比（Proportional-Odds）累积 Logit 模型（Whitehead 1993, Statistics in Medicine; CRAN Hmisc::posamsize），针对 K = ${m.categoriesK} 级有序临床量表（边缘结效率因子 1 - ∑p̄³ = ${m.ordinalEfficiencyFactor}，较生硬二分类截断约节省 ${m.relativeSavingsVsDichotomyPct}% 样本量），在预期共同比例优势比 OR = ${row.effectSize}${isNi ? `、非劣效界值 OR_NI = ${p.niMarginOr}（单侧 α = ${row.alpha}）` : `（双侧 α = ${row.alpha}）`}下，配置对照组 n₁ = ${row.n1} 例、试验组 n₂ = ${row.n2} 例（总有效样本 N = ${row.totalN} 例）可达到 ${(row.achievedPower * 100).toFixed(2)}% 统计把握度。`;
+			return `Using Whitehead's (1993, Statistics in Medicine; CRAN Hmisc::posamsize) proportional-odds ordinal logistic model across K = ${m.categoriesK} ordered outcome categories (ordinal tie-efficiency factor 1 − ∑p̄³ = ${m.ordinalEfficiencyFactor}, ~${m.relativeSavingsVsDichotomyPct}% sample-size savings relative to binary dichotomization) with common odds ratio OR = ${row.effectSize}${isNi ? ` against non-inferiority margin OR_NI = ${p.niMarginOr} at one-sided α = ${row.alpha}` : ` at two-sided α = ${row.alpha}`}, enrolling n₁ = ${row.n1} control and n₂ = ${row.n2} treatment subjects (Total N = ${row.totalN}) achieves ${(row.achievedPower * 100).toFixed(2)}% power.`;
+		},
+		generateRCode: (row) => {
+			const p = row.params;
+			const m = row.extraMetrics ?? {};
+			const isNi = String(p.hypothesis ?? "inequality") === "non_inferiority";
+			return `# R / CRAN Verification: Proportional-Odds Ordinal Sample Size (Whitehead 1993 / Hmisc::popower)
+n1 <- ${row.n1}; n2 <- ${row.n2}; N <- n1 + n2
+eff_factor <- ${m.ordinalEfficiencyFactor} # 1 - sum(p_bar^3)
+V <- (n1 * n2 / (3 * N)) * eff_factor
+theta_diff <- ${isNi ? `log(${row.effectSize}) - log(${p.niMarginOr})` : `abs(log(${row.effectSize}))`}
+z_crit <- qnorm(1 - ${isNi ? row.alpha : `${row.alpha} / 2`})
+pwr <- ${isNi ? "pnorm(theta_diff * sqrt(V) - z_crit)" : "1 - pnorm(z_crit - theta_diff * sqrt(V)) + pnorm(-z_crit - theta_diff * sqrt(V))"}
+cat(sprintf("Whitehead Proportional-Odds Power (n1=%d, n2=%d): %.5f\\n", n1, n2, pwr))`;
+		},
+		generatePythonCode: (row) => {
+			const p = row.params;
+			const m = row.extraMetrics ?? {};
+			const isNi = String(p.hypothesis ?? "inequality") === "non_inferiority";
+			return `# Python (SciPy) Verification: Whitehead (1993) Ordinal Proportional-Odds Power
+import numpy as np
+from scipy.stats import norm
+
+n1, n2 = ${row.n1}, ${row.n2}
+V = (n1 * n2 / (3.0 * (n1 + n2))) * ${m.ordinalEfficiencyFactor}
+theta_diff = ${isNi ? `np.log(${row.effectSize}) - np.log(${p.niMarginOr})` : `abs(np.log(${row.effectSize}))`}
+z_crit = norm.ppf(1.0 - ${isNi ? row.alpha : `${row.alpha} / 2.0`})
+pwr = ${isNi ? "norm.cdf(theta_diff * np.sqrt(V) - z_crit)" : "1.0 - norm.cdf(z_crit - theta_diff * np.sqrt(V)) + norm.cdf(-z_crit - theta_diff * np.sqrt(V))"}
+print(f"Achieved Ordinal Power: {pwr:.5f}")`;
+		},
+		references: [{
+			authors: "Whitehead J",
+			year: 1993,
+			title: "Sample size calculations for ordered categorical data",
+			journal: "Statistics in Medicine 12(24):2257-2271"
+		}, {
+			authors: "Zhao YD, Rahardja D, Qu Y",
+			year: 2008,
+			title: "Sample size calculation for the Wilcoxon-Mann-Whitney test adjusting for ties",
+			journal: "Statistics in Medicine 27(3):462-468"
+		}]
+	},
+	{
+		id: "competing-risks-fine-gray",
+		categoryId: "domain-survival-rates",
+		nameEn: "Competing Risks Fine-Gray Subdistribution Hazard Model (Latouche et al. 2004)",
+		nameZh: "竞争风险 Fine-Gray 亚分布风险比（sHR）样本量设计（Latouche et al. 2004）",
+		summaryEn: "Sample size, power, and required Cause-1 primary events for proportional subdistribution hazards regression (Fine & Gray 1999; Latouche, Porcher & Chevret 2004 Statistics in Medicine) in the presence of competing mortality/relapse events, administrative censoring, and covariate collinearity.",
+		summaryZh: "面向造血干细胞移植（复发 vs 移植相关死亡）、心肾血管疾病（心血管死亡 vs 非心血管死亡）等存在竞争风险事件的研究：按 Fine & Gray (1999) 与 Latouche, Porcher & Chevret (2004, Statistics in Medicine) 亚分布风险比（sHR）模型计算所需主事件数与总入组样本量。",
+		formulaLatex: "E_1 = \\frac{(z_{1-\\alpha/2} + z_{1-\\beta})^2 (1 + k)^2}{k [\\ln(\\text{sHR})]^2 (1 - R_{\\text{cov}}^2)}, \\quad \\text{CIF}_{1,\\text{trt}}(\\tau) = 1 - \\big(1 - \\text{CIF}_{1,\\text{ctrl}}(\\tau)\\big)^{\\text{sHR}}, \\quad N = \\left\\lceil \\frac{E_1}{\\bar{\\psi}_1} \\right\\rceil",
+		supportedTargets: [
+			"sample_size",
+			"power",
+			"effect_size"
+		],
+		effectParamKey: "subdistHazardRatio",
+		effectSearchBounds: (p) => Number(p.subdistHazardRatio ?? .65) <= 1 ? [.1, .98] : [1.02, 8],
+		minN1: 10,
+		parameters: [
+			{
+				key: "power",
+				labelEn: "Target Statistical Power (1 - β)",
+				labelZh: "目标统计把握度 (1 - β)",
+				hintEn: "0.80 or 0.90",
+				hintZh: "常用 0.80 或 0.90",
+				type: "number",
+				defaultValue: .8,
+				min: .4,
+				max: .999,
+				step: .05,
+				allowGrid: true,
+				hideWhenTarget: "power"
+			},
+			{
+				key: "alpha",
+				labelEn: "Two-Sided Type-I Error Alpha (α)",
+				labelZh: "双侧显著性水准 (α)",
+				hintEn: "0.05 standard",
+				hintZh: "常取 0.05",
+				type: "number",
+				defaultValue: .05,
+				min: 1e-4,
+				max: .25,
+				step: .005,
+				allowGrid: true
+			},
+			{
+				key: "subdistHazardRatio",
+				labelEn: "Target Fine-Gray Subdistribution Hazard Ratio (sHR)",
+				labelZh: "目标 Fine-Gray 亚分布风险比 (sHR)",
+				hintEn: "e.g. 0.65 (35% subdistribution hazard reduction for Cause 1; supports grid \"0.60, 0.65, 0.70\")",
+				hintZh: "主事件亚分布风险比（如 0.65 或 0.50；支持网格输入）",
+				type: "number",
+				defaultValue: .65,
+				min: .1,
+				max: 10,
+				step: .05,
+				allowGrid: true,
+				hideWhenTarget: "effect_size"
+			},
+			{
+				key: "cif1Control",
+				labelEn: "Control Arm Cause-1 Cumulative Incidence at Horizon (CIF₁,ctrl)",
+				labelZh: "对照组随访期末主要事件（原因 1）累积发生率 (CIF₁,ctrl)",
+				hintEn: "Observed cumulative incidence of Cause-1 primary event in control arm (e.g. 0.30)",
+				hintZh: "对照组在随访期末原因 1 主事件的累积发生率（如 0.30 = 30%，非净 Kaplan-Meier 率）",
+				type: "number",
+				defaultValue: .3,
+				min: .01,
+				max: .95,
+				step: .05,
+				allowGrid: true
+			},
+			{
+				key: "cif2Competing",
+				labelEn: "Control Arm Competing-Event Cumulative Incidence (CIF₂,comp)",
+				labelZh: "对照组竞争风险事件（原因 2）累积发生率 (CIF₂,comp)",
+				hintEn: "Cumulative incidence of competing event (CIF₁ + CIF₂ must be < 1.0)",
+				hintZh: "竞争事件（如非目标死因）的累积发生率（CIF₁ + CIF₂ < 1）",
+				type: "number",
+				defaultValue: .2,
+				min: 0,
+				max: .9,
+				step: .05
+			},
+			{
+				key: "adminCensoringLoss",
+				labelEn: "Early Censoring Attenuation Fraction Before Horizon (c_cens)",
+				labelZh: "随访期满前行政删失折减比例 (c_cens)",
+				hintEn: "0 if all uncensored subjects reach horizon τ; e.g. 0.15 if staggered accrual censors 15% of potential Cause-1 events",
+				hintZh: "0 表示所有未发生事件者均随访至期末 τ；若交错入组导致部分主事件被早期行政删失可设 0.10~0.20",
+				type: "number",
+				defaultValue: 0,
+				min: 0,
+				max: .7,
+				step: .05
+			},
+			{
+				key: "r2Covariates",
+				labelEn: "Multivariable Covariate Collinearity with Exposure (R²_cov)",
+				labelZh: "暴露变量与模型其他协变量的多重决定系数 (R²_cov)",
+				hintEn: "0 for randomized trial; 0.10–0.30 for observational Fine-Gray regression (Latouche / Hsieh VIF)",
+				hintZh: "随机对照试验为 0；观察性多因素 Fine-Gray 回归常取 0.10~0.30",
+				type: "number",
+				defaultValue: 0,
+				min: 0,
+				max: .85,
+				step: .05
+			},
+			{
+				key: "allocationRatio",
+				labelEn: "Allocation Ratio (k = n₂ / n₁)",
+				labelZh: "组间分配比 (k = n₂ / n₁)",
+				hintEn: "1.0 for 1:1 allocation",
+				hintZh: "1.0 为 1:1 均衡分配",
+				type: "number",
+				defaultValue: 1,
+				min: .2,
+				max: 5,
+				step: .1
+			},
+			{
+				key: "n1",
+				labelEn: "Control Group Sample Size (n₁)",
+				labelZh: "对照组样本量 (n₁)",
+				hintEn: "Control subjects when solving for Power or MDES",
+				hintZh: "求解把握度或最小可检出 sHR 时的对照组样本量",
+				type: "number",
+				defaultValue: 150,
+				min: 10,
+				max: 1e5,
+				step: 10,
+				allowGrid: true,
+				hideWhenTarget: "sample_size"
+			},
+			{
+				key: "dropoutRate",
+				labelEn: "Loss-to-Follow-Up / Dropout Rate",
+				labelZh: "失访/脱落预留比例",
+				hintEn: "0 to 0.50",
+				hintZh: "0 ~ 0.50",
+				type: "number",
+				defaultValue: 0,
+				min: 0,
+				max: .5,
+				step: .05
+			}
+		],
+		evaluatePower: (n1Input, params) => {
+			const n1 = Math.max(10, Math.round(n1Input));
+			const ratio = Math.max(.1, Number(params.allocationRatio ?? 1));
+			const n2 = Math.max(10, Math.ceil(n1 * ratio));
+			const totalN = n1 + n2;
+			const alpha = Math.min(.4, Math.max(1e-8, Number(params.alpha ?? .05)));
+			const shr = Math.max(.05, Number(params.subdistHazardRatio ?? .65));
+			const cif1Ctrl = Math.min(.95, Math.max(.005, Number(params.cif1Control ?? .3)));
+			const cif2Ctrl = Math.min(.98 - cif1Ctrl, Math.max(0, Number(params.cif2Competing ?? .2)));
+			const censLoss = Math.min(.8, Math.max(0, Number(params.adminCensoringLoss ?? 0)));
+			const r2Cov = Math.min(.9, Math.max(0, Number(params.r2Covariates ?? 0)));
+			const cif1Trt = 1 - Math.pow(1 - cif1Ctrl, shr);
+			const obsPsiCtrl = cif1Ctrl * (1 - censLoss);
+			const obsPsiTrt = cif1Trt * (1 - censLoss);
+			const pooledPsi1 = (n1 * obsPsiCtrl + n2 * obsPsiTrt) / totalN;
+			const expectedCause1Events = totalN * pooledPsi1;
+			const p1 = n1 / totalN;
+			const p2 = n2 / totalN;
+			const zSignal = Math.abs(Math.log(shr)) * Math.sqrt(totalN * p1 * p2 * pooledPsi1 * (1 - r2Cov));
+			const zCrit = normalQuantile(1 - alpha / 2);
+			return {
+				power: Math.min(1, Math.max(0, 1 - normalCdf(zCrit - zSignal) + normalCdf(-zCrit - zSignal))),
+				n1,
+				n2,
+				totalN,
+				effectSize: Number(shr.toFixed(4)),
+				effectLabelEn: "Subdist. HR (sHR)",
+				effectLabelZh: "亚分布风险比 sHR",
+				extraMetrics: {
+					expectedCause1Events: Number(expectedCause1Events.toFixed(1)),
+					cif1TreatmentImplied: Number(cif1Trt.toFixed(4)),
+					competingCif2Control: Number(cif2Ctrl.toFixed(3)),
+					pooledCause1Incidence: Number(pooledPsi1.toFixed(4))
+				}
+			};
+		},
+		generateReport: (row, lang) => {
+			const p = row.params;
+			const m = row.extraMetrics ?? {};
+			if (lang === "zh") return `依据竞争风险 Fine-Gray 比例亚分布风险样本量公式（Latouche, Porcher & Chevret 2004, Statistics in Medicine），在对照组原因 1 主事件累积发生率 CIF₁ = ${p.cif1Control}（竞争风险原因 2 累积发生率 CIF₂ = ${m.competingCif2Control}）、目标亚分布风险比 sHR = ${row.effectSize}（试验组隐含主事件累积发生率 CIF₁,trt = ${m.cif1TreatmentImplied}）及双侧 α = ${row.alpha}${Number(p.r2Covariates) > 0 ? `（协变量共线性 R² = ${p.r2Covariates}）` : ""} 条件下，共需观察到约 ${m.expectedCause1Events} 例原因 1 主要终点事件，对应入组对照组 n₁ = ${row.n1} 例、试验组 n₂ = ${row.n2} 例（总样本 N = ${row.totalN} 例），统计把握度为 ${(row.achievedPower * 100).toFixed(2)}%。`;
+			return `Following the Fine-Gray competing-risks proportional subdistribution hazards design formula (Latouche, Porcher & Chevret 2004, Statistics in Medicine) with control Cause-1 cumulative incidence CIF₁ = ${p.cif1Control} (competing Cause-2 CIF₂ = ${m.competingCif2Control}) and subdistribution hazard ratio sHR = ${row.effectSize} (implied treatment CIF₁ = ${m.cif1TreatmentImplied}) at two-sided α = ${row.alpha}${Number(p.r2Covariates) > 0 ? ` (covariate R² = ${p.r2Covariates})` : ""}, ~${m.expectedCause1Events} Cause-1 events across n₁ = ${row.n1} control and n₂ = ${row.n2} treatment subjects (Total N = ${row.totalN}) achieve ${(row.achievedPower * 100).toFixed(2)}% power.`;
+		},
+		generateRCode: (row) => {
+			const p = row.params;
+			const m = row.extraMetrics ?? {};
+			return `# R Verification: Fine-Gray Competing Risks Sample Size & Power (Latouche et al. 2004)
+n1 <- ${row.n1}; n2 <- ${row.n2}; N <- n1 + n2
+shr <- ${row.effectSize}; psi1 <- ${m.pooledCause1Incidence}; r2_cov <- ${p.r2Covariates}
+p1 <- n1 / N; p2 <- n2 / N
+z_sig <- abs(log(shr)) * sqrt(N * p1 * p2 * psi1 * (1 - r2_cov))
+z_crit <- qnorm(1 - ${row.alpha} / 2)
+pwr <- 1 - pnorm(z_crit - z_sig) + pnorm(-z_crit - z_sig)
+cat(sprintf("Fine-Gray Power (N=%d, Cause-1 Events=%.1f): %.5f\\n", N, N * psi1, pwr))`;
+		},
+		generatePythonCode: (row) => {
+			const p = row.params;
+			const m = row.extraMetrics ?? {};
+			return `# Python (SciPy) Verification: Fine-Gray Competing Risks Power (Latouche et al. 2004)
+import numpy as np
+from scipy.stats import norm
+
+n1, n2 = ${row.n1}, ${row.n2}
+N = n1 + n2
+psi1 = ${m.pooledCause1Incidence}
+z_sig = abs(np.log(${row.effectSize})) * np.sqrt(N * (n1 / N) * (n2 / N) * psi1 * (1.0 - ${p.r2Covariates}))
+z_crit = norm.ppf(1.0 - ${row.alpha} / 2.0)
+pwr = 1.0 - norm.cdf(z_crit - z_sig) + norm.cdf(-z_crit - z_sig)
+print(f"Fine-Gray Power (Events={N * psi1:.1f}): {pwr:.5f}")`;
+		},
+		references: [{
+			authors: "Latouche A, Porcher R, Chevret S",
+			year: 2004,
+			title: "Sample size formula for proportional hazards modelling of competing risks",
+			journal: "Statistics in Medicine 23(21):3263-3274"
+		}, {
+			authors: "Fine JP, Gray RJ",
+			year: 1999,
+			title: "A proportional hazards model for the subdistribution of a competing risk",
+			journal: "Journal of the American Statistical Association 94(446):496-509"
+		}]
+	},
+	{
+		id: "rmst-nonph-survival",
+		categoryId: "domain-survival-rates",
+		nameEn: "Restricted Mean Survival Time (ΔRMST) under Non-Proportional Hazards & Delayed Effect",
+		nameZh: "限制性平均生存时间（ΔRMST）非比例风险与免疫治疗延迟起效样本量（Royston & Parmar 2013 / SSRMST）",
+		summaryEn: "Exact asymptotic Kaplan-Meier RMST difference and non-inferiority design at milestone horizon τ under piecewise-exponential delayed treatment separation (immuno-oncology non-proportional hazards) with uniform accrual and administrative censoring (Royston & Parmar 2013; Luo et al. 2019 SSRMST).",
+		summaryZh: "面向肿瘤免疫治疗（PD-1/PD-L1/双抗）常见的生存曲线延迟分离等违反比例风险（Non-PH）假定场景：采用分段指数模型与复合 Gauss-Legendre 数值积分精确计算里程碑时间 τ 处限制性平均生存时间差值 ΔRMST(τ) 的优效与非劣效样本量（Royston & Parmar 2013; Luo et al. 2019 SSRMST）。",
+		formulaLatex: "\\Delta\\operatorname{RMST}(\\tau) = \\int_0^\\tau \\!\\big[S_1(t)-S_0(t)\\big]dt, \\quad \\sigma_g^2(\\tau) = \\int_0^\\tau \\frac{\\left[\\int_t^\\tau S_g(u)du\\right]^2 \\lambda_g(t)}{S_g(t)G(t)}dt",
+		supportedTargets: [
+			"sample_size",
+			"power",
+			"effect_size"
+		],
+		effectParamKey: "postDelayHr",
+		effectSearchBounds: () => [.1, .98],
+		minN1: 10,
+		parameters: [
+			{
+				key: "hypothesis",
+				labelEn: "RMST Hypothesis Type",
+				labelZh: "RMST 假设检验模式",
+				hintEn: "Superiority / inequality (ΔRMST ≠ 0) or non-inferiority (ΔRMST > -Δ_NI)",
+				hintZh: "RMST 差值优效/差异检验（ΔRMST ≠ 0）或非劣效检验（ΔRMST > -Δ_NI）",
+				type: "select",
+				defaultValue: "inequality",
+				options: [{
+					value: "inequality",
+					labelEn: "Two-Sided Inequality / Superiority (H₀: ΔRMST(τ) = 0)",
+					labelZh: "RMST 差值双侧差异/优效检验 (H₀: ΔRMST(τ) = 0)"
+				}, {
+					value: "non_inferiority",
+					labelEn: "One-Sided Non-Inferiority (H₀: ΔRMST(τ) ≤ -Δ_NI)",
+					labelZh: "RMST 单侧非劣效检验 (H₀: ΔRMST(τ) ≤ -Δ_NI)"
+				}]
+			},
+			{
+				key: "power",
+				labelEn: "Target Statistical Power (1 - β)",
+				labelZh: "目标统计把握度 (1 - β)",
+				hintEn: "0.80 or 0.90",
+				hintZh: "常用 0.80 或 0.90",
+				type: "number",
+				defaultValue: .8,
+				min: .4,
+				max: .999,
+				step: .05,
+				allowGrid: true,
+				hideWhenTarget: "power"
+			},
+			{
+				key: "alpha",
+				labelEn: "Significance Level (α)",
+				labelZh: "检验水准 (α)",
+				hintEn: "0.05 two-sided for inequality; 0.025 one-sided for non-inferiority",
+				hintZh: "双侧差异检验常取 0.05；单侧非劣效常取 0.025",
+				type: "number",
+				defaultValue: .05,
+				min: 1e-4,
+				max: .25,
+				step: .005,
+				allowGrid: true
+			},
+			{
+				key: "controlMedianSurv",
+				labelEn: "Control Arm Median Survival Time (m₀, Months)",
+				labelZh: "对照组中位生存时间 (m₀，月)",
+				hintEn: "Baseline exponential median survival in control group (λ₀ = ln(2)/m₀)",
+				hintZh: "对照组指数分布中位生存期（如 12 个月）",
+				type: "number",
+				defaultValue: 12,
+				min: .5,
+				max: 240,
+				step: 1,
+				allowGrid: true
+			},
+			{
+				key: "delayTimeMonths",
+				labelEn: "Treatment Curve Separation Delay (t_delay, Months)",
+				labelZh: "免疫/细胞治疗生存曲线延迟分离时间 (t_delay，月)",
+				hintEn: "0 = proportional hazards from t = 0; e.g. 3 or 4 months for checkpoint inhibitor delayed effect",
+				hintZh: "0 表示从基线即呈比例风险；免疫治疗常见 3~6 个月起效延迟期（期间 HR = 1.0）",
+				type: "number",
+				defaultValue: 3,
+				min: 0,
+				max: 60,
+				step: 1,
+				allowGrid: true
+			},
+			{
+				key: "postDelayHr",
+				labelEn: "Post-Delay Treatment Hazard Ratio (HR_post)",
+				labelZh: "延迟期后试验组相对风险比 (HR_post)",
+				hintEn: "Hazard ratio for t ≥ t_delay (e.g. 0.55 or 0.65; set 1.0 for equal-survival NI design)",
+				hintZh: "t ≥ t_delay 后的风险比（如 0.55 或 0.65；等疗效非劣效设计可填 1.0）",
+				type: "number",
+				defaultValue: .6,
+				min: .1,
+				max: 2,
+				step: .05,
+				allowGrid: true,
+				hideWhenTarget: "effect_size"
+			},
+			{
+				key: "tauHorizon",
+				labelEn: "RMST Restriction Milestone Horizon (τ, Months)",
+				labelZh: "RMST 截断评估里程碑时间窗 (τ，月)",
+				hintEn: "Clinically pre-specified milestone τ (must satisfy τ ≤ T_accrual + T_followup; e.g. 24 or 36 months)",
+				hintZh: "预先设定的临床评估时间窗 τ（须满足 τ ≤ 入组期 + 最短继续随访期，如 24 或 36 个月）",
+				type: "number",
+				defaultValue: 24,
+				min: 1,
+				max: 240,
+				step: 3,
+				allowGrid: true
+			},
+			{
+				key: "accrualDuration",
+				labelEn: "Uniform Accrual Period (T_a, Months)",
+				labelZh: "均匀入组期时长 (T_a，月)",
+				hintEn: "0 if all patients followed ≥ τ; otherwise uniform accrual duration (e.g. 18 months)",
+				hintZh: "0 表示所有患者均随访满 τ（无早期行政删失）；否则填均匀入组月数（如 18 个月）",
+				type: "number",
+				defaultValue: 18,
+				min: 0,
+				max: 240,
+				step: 3
+			},
+			{
+				key: "followUpAfterAccrual",
+				labelEn: "Additional Follow-Up After Last Enrollment (T_f, Months)",
+				labelZh: "末例入组后继续随访时长 (T_f，月)",
+				hintEn: "Ensure T_a + T_f ≥ τ so Kaplan-Meier curve is identifiable at milestone τ",
+				hintZh: "建议保证 T_a + T_f ≥ τ 以确保 τ 处 Kaplan-Meier 生存率可识别（如 18 个月）",
+				type: "number",
+				defaultValue: 18,
+				min: 1,
+				max: 240,
+				step: 3
+			},
+			{
+				key: "niMarginMonths",
+				labelEn: "Non-Inferiority Margin on RMST (Δ_NI > 0, Months)",
+				labelZh: "RMST 非劣效界值 (Δ_NI > 0，月)",
+				hintEn: "Maximum acceptable RMST loss over [0, τ] (e.g. 1.5 or 2.0 months over 24-month window)",
+				hintZh: "[0, τ] 时间窗内临床可接受的最大平均生存期损失（如 24 个月窗内允许最多差 1.5 个月）",
+				type: "number",
+				defaultValue: 1.5,
+				min: .1,
+				max: 36,
+				step: .25,
+				visibleWhen: (v) => String(v.hypothesis ?? "inequality") === "non_inferiority"
+			},
+			{
+				key: "allocationRatio",
+				labelEn: "Allocation Ratio (k = n₂ / n₁)",
+				labelZh: "组间分配比 (k = n₂ / n₁)",
+				hintEn: "1.0 for 1:1 randomization",
+				hintZh: "1.0 为 1:1 随机分组",
+				type: "number",
+				defaultValue: 1,
+				min: .2,
+				max: 5,
+				step: .1
+			},
+			{
+				key: "n1",
+				labelEn: "Control Group Sample Size (n₁)",
+				labelZh: "对照组样本量 (n₁)",
+				hintEn: "Control subjects when solving for Power or MDES",
+				hintZh: "求解把握度或最小可检出 HR_post 时的对照组样本量",
+				type: "number",
+				defaultValue: 180,
+				min: 10,
+				max: 5e4,
+				step: 10,
+				allowGrid: true,
+				hideWhenTarget: "sample_size"
+			},
+			{
+				key: "dropoutRate",
+				labelEn: "Random Loss-to-Follow-Up / Dropout Rate",
+				labelZh: "随机失访/脱落预留比例",
+				hintEn: "0 to 0.50",
+				hintZh: "0 ~ 0.50",
+				type: "number",
+				defaultValue: .05,
+				min: 0,
+				max: .5,
+				step: .05
+			}
+		],
+		evaluatePower: (n1Input, params) => {
+			const n1 = Math.max(10, Math.round(n1Input));
+			const ratio = Math.max(.1, Number(params.allocationRatio ?? 1));
+			const n2 = Math.max(10, Math.ceil(n1 * ratio));
+			const totalN = n1 + n2;
+			const hyp = String(params.hypothesis ?? "inequality");
+			const alpha = Math.min(.4, Math.max(1e-8, Number(params.alpha ?? .05)));
+			const m0 = Math.max(.2, Number(params.controlMedianSurv ?? 12));
+			const lam0 = Math.LN2 / m0;
+			const tDelay = Math.max(0, Number(params.delayTimeMonths ?? 3));
+			const hrPost = Math.max(.05, Number(params.postDelayHr ?? .6));
+			const lam1Post = lam0 * hrPost;
+			const tau = Math.max(.5, Number(params.tauHorizon ?? 24));
+			const tAccrual = Math.max(0, Number(params.accrualDuration ?? 18));
+			const tFollow = Math.max(.5, Number(params.followUpAfterAccrual ?? 18));
+			const maxStudyTime = Math.max(tau * 1.04, tAccrual + tFollow);
+			const effTf = tAccrual <= 1e-6 ? maxStudyTime : Math.max(0, maxStudyTime - tAccrual);
+			const censorSurvG = (t) => {
+				if (tAccrual <= 1e-6 || t <= effTf) return 1;
+				return Math.max(.03, Math.min(1, (maxStudyTime - t) / tAccrual));
+			};
+			const surv0 = (t) => Math.exp(-lam0 * t);
+			const surv1 = (t) => t <= tDelay ? Math.exp(-lam0 * t) : Math.exp(-lam0 * tDelay - lam1Post * (t - tDelay));
+			const remRmst0 = (t) => t >= tau ? 0 : (Math.exp(-lam0 * t) - Math.exp(-lam0 * tau)) / lam0;
+			const remRmst1 = (t) => {
+				if (t >= tau) return 0;
+				if (tau <= tDelay) return remRmst0(t);
+				if (t >= tDelay) return Math.exp(-lam0 * tDelay) * ((Math.exp(-lam1Post * (t - tDelay)) - Math.exp(-lam1Post * (tau - tDelay))) / lam1Post);
+				return (Math.exp(-lam0 * t) - Math.exp(-lam0 * tDelay)) / lam0 + Math.exp(-lam0 * tDelay) * ((1 - Math.exp(-lam1Post * (tau - tDelay))) / lam1Post);
+			};
+			const rmst0 = remRmst0(0);
+			const rmst1 = remRmst1(0);
+			const deltaRmst = rmst1 - rmst0;
+			const var0 = gaussLegendreIntegrate((t) => {
+				const r = remRmst0(t);
+				return r * r * lam0 / Math.max(1e-15, surv0(t) * censorSurvG(t));
+			}, 0, tau, 6);
+			const splitPt = Math.min(tau, tDelay);
+			const var1 = (splitPt > 0 ? gaussLegendreIntegrate((t) => {
+				const r = remRmst1(t);
+				return r * r * lam0 / Math.max(1e-15, surv1(t) * censorSurvG(t));
+			}, 0, splitPt, 4) : 0) + (tau > splitPt ? gaussLegendreIntegrate((t) => {
+				const r = remRmst1(t);
+				return r * r * lam1Post / Math.max(1e-15, surv1(t) * censorSurvG(t));
+			}, splitPt, tau, 6) : 0);
+			const seDiff = Math.sqrt(var0 / n1 + var1 / n2);
+			let pwr;
+			if (hyp === "non_inferiority") {
+				const margin = Math.max(.01, Number(params.niMarginMonths ?? 1.5));
+				const zCrit = normalQuantile(1 - alpha);
+				pwr = normalCdf((deltaRmst + margin) / Math.max(1e-12, seDiff) - zCrit);
+			} else {
+				const zCrit = normalQuantile(1 - alpha / 2);
+				const zSig = Math.abs(deltaRmst) / Math.max(1e-12, seDiff);
+				pwr = 1 - normalCdf(zCrit - zSig) + normalCdf(-zCrit - zSig);
+			}
+			return {
+				power: Math.min(1, Math.max(0, pwr)),
+				n1,
+				n2,
+				totalN,
+				effectSize: Number(deltaRmst.toFixed(4)),
+				effectLabelEn: `ΔRMST(${tau}m)`,
+				effectLabelZh: `ΔRMST(${tau}月)`,
+				extraMetrics: {
+					rmstControlMonths: Number(rmst0.toFixed(3)),
+					rmstTreatmentMonths: Number(rmst1.toFixed(3)),
+					sdRmstControl: Number(Math.sqrt(var0).toFixed(3)),
+					sdRmstTreatment: Number(Math.sqrt(var1).toFixed(3)),
+					postDelayHr: hrPost
+				}
+			};
+		},
+		generateReport: (row, lang) => {
+			const p = row.params;
+			const m = row.extraMetrics ?? {};
+			const isNi = String(p.hypothesis ?? "inequality") === "non_inferiority";
+			if (lang === "zh") return `依据非比例风险限制性平均生存时间（RMST）样本量设计模型（Royston & Parmar 2013; Luo et al. 2019, SSRMST），假设对照组中位生存期 m₀ = ${p.controlMedianSurv} 个月，试验组在起效延迟期 t_delay = ${p.delayTimeMonths} 个月后风险比降至 HR_post = ${p.postDelayHr}（入组期 ${p.accrualDuration} 个月，继续随访 ${p.followUpAfterAccrual} 个月），在里程碑评估窗 τ = ${p.tauHorizon} 个月处，对照组 RMST₀ = ${m.rmstControlMonths} 个月、试验组 RMST₁ = ${m.rmstTreatmentMonths} 个月，组间差值 ΔRMST(${p.tauHorizon}) = ${row.effectSize} 个月；${isNi ? `针对非劣效界值 -${p.niMarginMonths} 个月（单侧 α = ${row.alpha}）` : `采用双侧 α = ${row.alpha} 检验`}，入组对照组 n₁ = ${row.n1} 例、试验组 n₂ = ${row.n2} 例（总有效样本 N = ${row.totalN} 例）可达把握度 ${(row.achievedPower * 100).toFixed(2)}%。`;
+			return `Using the non-proportional hazards Restricted Mean Survival Time (RMST) design model (Royston & Parmar 2013; Luo et al. 2019, SSRMST) with control median survival m₀ = ${p.controlMedianSurv} months, treatment separation delay t_delay = ${p.delayTimeMonths} months, and post-delay HR = ${p.postDelayHr} (accrual ${p.accrualDuration}m, additional follow-up ${p.followUpAfterAccrual}m), at milestone horizon τ = ${p.tauHorizon} months RMST₀ = ${m.rmstControlMonths}m vs. RMST₁ = ${m.rmstTreatmentMonths}m (ΔRMST = ${row.effectSize} months); ${isNi ? `testing non-inferiority within -${p.niMarginMonths} months at one-sided α = ${row.alpha}` : `testing at two-sided α = ${row.alpha}`}, n₁ = ${row.n1} and n₂ = ${row.n2} subjects (Total N = ${row.totalN}) achieve ${(row.achievedPower * 100).toFixed(2)}% power.`;
+		},
+		generateRCode: (row) => {
+			const p = row.params;
+			const m = row.extraMetrics ?? {};
+			const isNi = String(p.hypothesis ?? "inequality") === "non_inferiority";
+			return `# R Verification: Non-PH Restricted Mean Survival Time Power (Royston & Parmar 2013 / SSRMST)
+n1 <- ${row.n1}; n2 <- ${row.n2}
+delta_rmst <- ${row.effectSize} # RMST1 (${m.rmstTreatmentMonths}) - RMST0 (${m.rmstControlMonths}) at tau = ${p.tauHorizon}
+sd0 <- ${m.sdRmstControl}; sd1 <- ${m.sdRmstTreatment}
+se_diff <- sqrt(sd0^2 / n1 + sd1^2 / n2)
+${isNi ? `pwr <- pnorm((delta_rmst + ${p.niMarginMonths}) / se_diff - qnorm(1 - ${row.alpha}))` : `z_crit <- qnorm(1 - ${row.alpha} / 2); pwr <- 1 - pnorm(z_crit - abs(delta_rmst) / se_diff) + pnorm(-z_crit - abs(delta_rmst) / se_diff)`}
+cat(sprintf("RMST Power (tau=%g, ΔRMST=%.3f, n1=%d, n2=%d): %.5f\\n", ${p.tauHorizon}, delta_rmst, n1, n2, pwr))`;
+		},
+		generatePythonCode: (row) => {
+			const p = row.params;
+			const m = row.extraMetrics ?? {};
+			const isNi = String(p.hypothesis ?? "inequality") === "non_inferiority";
+			return `# Python (SciPy) Verification: Non-Proportional Hazards RMST Power
+import numpy as np
+from scipy.stats import norm
+
+n1, n2 = ${row.n1}, ${row.n2}
+delta_rmst = ${row.effectSize}
+se_diff = np.sqrt(${m.sdRmstControl}**2 / n1 + ${m.sdRmstTreatment}**2 / n2)
+${isNi ? `pwr = norm.cdf((delta_rmst + ${p.niMarginMonths}) / se_diff - norm.ppf(1.0 - ${row.alpha}))` : `z_crit = norm.ppf(1.0 - ${row.alpha} / 2.0)
+pwr = 1.0 - norm.cdf(z_crit - abs(delta_rmst) / se_diff) + norm.cdf(-z_crit - abs(delta_rmst) / se_diff)`}
+print(f"Achieved RMST Power: {pwr:.5f}")`;
+		},
+		references: [
+			{
+				authors: "Royston P, Parmar MKB",
+				year: 2013,
+				title: "Restricted mean survival time: an alternative to the hazard ratio for the design and analysis of randomized trials with a time-to-event outcome",
+				journal: "BMC Medical Research Methodology 13:152"
+			},
+			{
+				authors: "Uno H, Claggett B, Tian L, Inoue E, Gallo P, Miyata T, et al.",
+				year: 2014,
+				title: "Moving beyond the hazard ratio in quantifying the between-group difference in survival analysis",
+				journal: "Journal of Clinical Oncology 32(22):2380-2385"
+			},
+			{
+				authors: "Luo X, Huang B, Quan H",
+				year: 2019,
+				title: "Design and monitoring of survival trials based on restricted mean survival time",
+				journal: "Clinical Trials 16(6):616-625"
+			}
+		]
+	},
+	{
+		id: "mixture-cure-survival",
+		categoryId: "domain-survival-rates",
+		nameEn: "Proportional-Hazards Mixture Cure-Rate Survival Model (Wang, Zhang & Lu 2012 · NPHMC)",
+		nameZh: "长期治愈比例混合生存模型（Mixture Cure Model）样本量（Wang et al. 2012 · CAR-T / 辅助治疗）",
+		summaryEn: "Sample size and power for curative oncology and cell-therapy survival trials with a long-term cured plateau fraction π_g and uncured latency survival S_u,g(t), integrating exact non-proportional marginal hazards under uniform accrual and follow-up (Wang, Zhang & Lu 2012; CRAN NPHMC).",
+		summaryZh: "面向 CAR-T 细胞疗法、肿瘤术后辅助免疫治疗、儿童血液肿瘤等存在长期临床治愈平台期（Cure Plateau）的生存试验：同时建模长期治愈率（π₀ vs π₁）与未治愈亚群潜伏期风险比（HR_u），数值积分求解非比例边缘风险下的样本量与把握度（Wang, Zhang & Lu 2012; CRAN NPHMC）。",
+		formulaLatex: "S_g(t) = \\pi_g + (1 - \\pi_g)e^{-\\lambda_g t}, \\quad h_g(t) = \\frac{(1-\\pi_g)\\lambda_g e^{-\\lambda_g t}}{S_g(t)}, \\quad \\frac{\\mu_{\\text{LR}}}{\\sigma_{\\text{LR}}}\\sqrt{N}",
+		supportedTargets: [
+			"sample_size",
+			"power",
+			"effect_size"
+		],
+		effectParamKey: "treatCureRatePi1",
+		effectSearchBounds: (p) => [Math.min(.92, Number(p.ctrlCureRatePi0 ?? .25) + .01), .95],
+		minN1: 10,
+		parameters: [
+			{
+				key: "power",
+				labelEn: "Target Statistical Power (1 - β)",
+				labelZh: "目标统计把握度 (1 - β)",
+				hintEn: "0.80 or 0.90",
+				hintZh: "常用 0.80 或 0.90",
+				type: "number",
+				defaultValue: .8,
+				min: .4,
+				max: .999,
+				step: .05,
+				allowGrid: true,
+				hideWhenTarget: "power"
+			},
+			{
+				key: "alpha",
+				labelEn: "Two-Sided Type-I Error Alpha (α)",
+				labelZh: "双侧显著性水准 (α)",
+				hintEn: "0.05 standard",
+				hintZh: "常取 0.05",
+				type: "number",
+				defaultValue: .05,
+				min: 1e-4,
+				max: .25,
+				step: .005,
+				allowGrid: true
+			},
+			{
+				key: "ctrlCureRatePi0",
+				labelEn: "Control Arm Long-Term Cure Fraction (π₀)",
+				labelZh: "对照组长期临床治愈比例 (π₀)",
+				hintEn: "Long-term event-free plateau proportion in control arm (e.g. 0.25; 0 reduces to standard PH)",
+				hintZh: "对照组长期无复发/生存平台期比例（如 0.25 = 25%；设为 0 即退化为传统无治愈生存模型）",
+				type: "number",
+				defaultValue: .25,
+				min: 0,
+				max: .85,
+				step: .05,
+				allowGrid: true
+			},
+			{
+				key: "treatCureRatePi1",
+				labelEn: "Treatment Arm Long-Term Cure Fraction (π₁)",
+				labelZh: "试验组长期临床治愈比例 (π₁)",
+				hintEn: "Target long-term plateau cure proportion in treatment arm (e.g. 0.40 or 0.45)",
+				hintZh: "试验组目标长期治愈平台比例（如 0.40 或 0.45；支持网格输入）",
+				type: "number",
+				defaultValue: .4,
+				min: 0,
+				max: .95,
+				step: .05,
+				allowGrid: true,
+				hideWhenTarget: "effect_size"
+			},
+			{
+				key: "uncuredHazardRatio",
+				labelEn: "Uncured Susceptible Subpopulation Hazard Ratio (HR_u)",
+				labelZh: "未治愈易感患者潜伏期风险比 (HR_u)",
+				hintEn: "1.0 if treatment improves cure fraction only; < 1.0 if it also delays relapse among uncured",
+				hintZh: "1.0 表示仅提高长期治愈率；< 1.0（如 0.75）表示同时延缓未治愈患者的复发时间",
+				type: "number",
+				defaultValue: .8,
+				min: .15,
+				max: 2,
+				step: .05,
+				allowGrid: true
+			},
+			{
+				key: "uncuredMedianMonths",
+				labelEn: "Control Uncured Subpopulation Median Survival (m_u0, Months)",
+				labelZh: "对照组未治愈亚群中位复发/死亡时间 (m_u0，月)",
+				hintEn: "Median event time among susceptible (uncured) patients in control arm (e.g. 12 months)",
+				hintZh: "对照组中最终会发生事件（未治愈）患者的中位事件发生时间（如 12 个月）",
+				type: "number",
+				defaultValue: 12,
+				min: .5,
+				max: 180,
+				step: 1
+			},
+			{
+				key: "accrualDuration",
+				labelEn: "Uniform Accrual Period (T_a, Months)",
+				labelZh: "均匀入组期时长 (T_a，月)",
+				hintEn: "e.g. 24 months",
+				hintZh: "如 24 个月",
+				type: "number",
+				defaultValue: 24,
+				min: 0,
+				max: 240,
+				step: 3
+			},
+			{
+				key: "followUpAfterAccrual",
+				labelEn: "Additional Follow-Up After Accrual (T_f, Months)",
+				labelZh: "入组结束后继续随访时长 (T_f，月)",
+				hintEn: "Cure trials require mature follow-up (typically T_f ≥ 2–3 × m_u0, e.g. 36 months) to observe plateau",
+				hintZh: "治愈模型需足够长随访以分辨长期平台期（通常建议 T_f ≥ 2~3 倍未治愈中位时间，如 36 个月）",
+				type: "number",
+				defaultValue: 36,
+				min: 3,
+				max: 240,
+				step: 6
+			},
+			{
+				key: "allocationRatio",
+				labelEn: "Allocation Ratio (k = n₂ / n₁)",
+				labelZh: "组间分配比 (k = n₂ / n₁)",
+				hintEn: "1.0 for 1:1 randomization",
+				hintZh: "1.0 为 1:1 随机分组",
+				type: "number",
+				defaultValue: 1,
+				min: .2,
+				max: 5,
+				step: .1
+			},
+			{
+				key: "n1",
+				labelEn: "Control Group Sample Size (n₁)",
+				labelZh: "对照组样本量 (n₁)",
+				hintEn: "Control subjects when solving for Power or MDES",
+				hintZh: "求解把握度或最小可检出治愈率时的对照组样本数",
+				type: "number",
+				defaultValue: 160,
+				min: 10,
+				max: 5e4,
+				step: 10,
+				allowGrid: true,
+				hideWhenTarget: "sample_size"
+			},
+			{
+				key: "dropoutRate",
+				labelEn: "Loss-to-Follow-Up / Dropout Rate",
+				labelZh: "失访/脱落预留比例",
+				hintEn: "0 to 0.50",
+				hintZh: "0 ~ 0.50",
+				type: "number",
+				defaultValue: .05,
+				min: 0,
+				max: .5,
+				step: .05
+			}
+		],
+		evaluatePower: (n1Input, params) => {
+			const n1 = Math.max(10, Math.round(n1Input));
+			const ratio = Math.max(.1, Number(params.allocationRatio ?? 1));
+			const n2 = Math.max(10, Math.ceil(n1 * ratio));
+			const totalN = n1 + n2;
+			const alpha = Math.min(.4, Math.max(1e-8, Number(params.alpha ?? .05)));
+			const pi0 = Math.min(.92, Math.max(0, Number(params.ctrlCureRatePi0 ?? .25)));
+			const pi1 = Math.min(.96, Math.max(0, Number(params.treatCureRatePi1 ?? .4)));
+			const hrU = Math.max(.05, Number(params.uncuredHazardRatio ?? .8));
+			const mU0 = Math.max(.5, Number(params.uncuredMedianMonths ?? 12));
+			const lam0 = Math.LN2 / mU0;
+			const lam1 = lam0 * hrU;
+			const tA = Math.max(0, Number(params.accrualDuration ?? 24));
+			const tF = Math.max(1, Number(params.followUpAfterAccrual ?? 36));
+			const tau = tA + tF;
+			const w0 = n1 / totalN;
+			const w1 = n2 / totalN;
+			const censorG = (t) => {
+				if (tA <= 1e-6 || t <= tF) return 1;
+				return Math.max(0, (tau - t) / tA);
+			};
+			const surv0 = (t) => pi0 + (1 - pi0) * Math.exp(-lam0 * t);
+			const surv1 = (t) => pi1 + (1 - pi1) * Math.exp(-lam1 * t);
+			const haz0 = (t) => (1 - pi0) * lam0 * Math.exp(-lam0 * t) / Math.max(1e-15, surv0(t));
+			const haz1 = (t) => (1 - pi1) * lam1 * Math.exp(-lam1 * t) / Math.max(1e-15, surv1(t));
+			const muLr = gaussLegendreIntegrate((t) => {
+				const g = censorG(t);
+				if (g <= 0) return 0;
+				const y0 = w0 * surv0(t) * g;
+				const y1 = w1 * surv1(t) * g;
+				return y0 * y1 / Math.max(1e-15, y0 + y1) * (haz0(t) - haz1(t));
+			}, 0, tau, 8);
+			const varLr = gaussLegendreIntegrate((t) => {
+				const g = censorG(t);
+				if (g <= 0) return 0;
+				const y0 = w0 * surv0(t) * g;
+				const y1 = w1 * surv1(t) * g;
+				const sumY = Math.max(1e-15, y0 + y1);
+				return y0 * y1 / (sumY * sumY) * (y0 * haz0(t) + y1 * haz1(t));
+			}, 0, tau, 8);
+			const pEvent0 = gaussLegendreIntegrate((t) => surv0(t) * haz0(t) * censorG(t), 0, tau, 6);
+			const pEvent1 = gaussLegendreIntegrate((t) => surv1(t) * haz1(t) * censorG(t), 0, tau, 6);
+			const expectedEvents = n1 * pEvent0 + n2 * pEvent1;
+			const zSig = Math.sqrt(totalN) * Math.abs(muLr) / Math.max(1e-12, Math.sqrt(varLr));
+			const zCrit = normalQuantile(1 - alpha / 2);
+			const pwr = Math.min(1, Math.max(0, 1 - normalCdf(zCrit - zSig) + normalCdf(-zCrit - zSig)));
+			const cureOddsRatio = pi0 > 0 && pi1 > 0 && pi0 < 1 && pi1 < 1 ? Number((pi1 / (1 - pi1) / (pi0 / (1 - pi0))).toFixed(3)) : void 0;
+			return {
+				power: pwr,
+				n1,
+				n2,
+				totalN,
+				effectSize: Number(pi1.toFixed(4)),
+				effectLabelEn: "Treat Cure Rate π₁",
+				effectLabelZh: "试验组治愈率 π₁",
+				extraMetrics: {
+					cureRateDifference: Number((pi1 - pi0).toFixed(4)),
+					cureOddsRatio,
+					expectedTotalEvents: Number(expectedEvents.toFixed(1)),
+					overallEventFraction: Number(((n1 * pEvent0 + n2 * pEvent1) / totalN).toFixed(4))
+				}
+			};
+		},
+		generateReport: (row, lang) => {
+			const p = row.params;
+			const m = row.extraMetrics ?? {};
+			if (lang === "zh") return `依据比例风险混合治愈模型（PH Mixture Cure Model; Wang, Zhang & Lu 2012, Statistics in Medicine / CRAN NPHMC），假设对照组长期治愈平台比例 π₀ = ${p.ctrlCureRatePi0}（未治愈亚群中位生存 ${p.uncuredMedianMonths} 个月），试验组长期治愈比例提升至 π₁ = ${row.effectSize}（治愈率绝对提升 ${(Number(m.cureRateDifference) * 100).toFixed(1)}%），未治愈患者潜伏期风险比 HR_u = ${p.uncuredHazardRatio}，在均匀入组 ${p.accrualDuration} 个月、继续随访 ${p.followUpAfterAccrual} 个月及双侧 α = ${row.alpha} 下，入组对照组 n₁ = ${row.n1} 例、试验组 n₂ = ${row.n2} 例（总有效样本 N = ${row.totalN} 例，预期观察事件 ${m.expectedTotalEvents} 例）可获得 ${(row.achievedPower * 100).toFixed(2)}% 统计把握度。`;
+			return `Following the proportional-hazards mixture cure survival framework (Wang, Zhang & Lu 2012, Statistics in Medicine; CRAN NPHMC) with control long-term cure fraction π₀ = ${p.ctrlCureRatePi0} (uncured median ${p.uncuredMedianMonths} months), treatment cure fraction π₁ = ${row.effectSize} (+${(Number(m.cureRateDifference) * 100).toFixed(1)}% cure gain), and uncured latency hazard ratio HR_u = ${p.uncuredHazardRatio} over ${p.accrualDuration}m accrual + ${p.followUpAfterAccrual}m follow-up at two-sided α = ${row.alpha}, enrolling n₁ = ${row.n1} and n₂ = ${row.n2} subjects (Total N = ${row.totalN}; ~${m.expectedTotalEvents} expected events) achieves ${(row.achievedPower * 100).toFixed(2)}% power.`;
+		},
+		generateRCode: (row) => {
+			const p = row.params;
+			return `# R Verification: PH Mixture Cure Survival Power (Wang, Zhang & Lu 2012 / NPHMC)
+n1 <- ${row.n1}; n2 <- ${row.n2}; N <- n1 + n2; w0 <- n1 / N; w1 <- n2 / N
+pi0 <- ${p.ctrlCureRatePi0}; pi1 <- ${row.effectSize}
+lam0 <- log(2) / ${p.uncuredMedianMonths}; lam1 <- lam0 * ${p.uncuredHazardRatio}
+Ta <- ${p.accrualDuration}; Tf <- ${p.followUpAfterAccrual}; tau <- Ta + Tf
+G <- function(t) ifelse(Ta <= 0 | t <= Tf, 1, pmax(0, (tau - t) / Ta))
+S0 <- function(t) pi0 + (1 - pi0) * exp(-lam0 * t)
+S1 <- function(t) pi1 + (1 - pi1) * exp(-lam1 * t)
+h0 <- function(t) (1 - pi0) * lam0 * exp(-lam0 * t) / S0(t)
+h1 <- function(t) (1 - pi1) * lam1 * exp(-lam1 * t) / S1(t)
+mu_lr <- integrate(function(t) { y0 <- w0*S0(t)*G(t); y1 <- w1*S1(t)*G(t); (y0*y1/(y0+y1))*(h0(t)-h1(t)) }, 0, tau)$value
+var_lr <- integrate(function(t) { y0 <- w0*S0(t)*G(t); y1 <- w1*S1(t)*G(t); (y0*y1/(y0+y1)^2)*(y0*h0(t)+y1*h1(t)) }, 0, tau)$value
+z_sig <- sqrt(N) * abs(mu_lr) / sqrt(var_lr); z_crit <- qnorm(1 - ${row.alpha} / 2)
+cat(sprintf("Mixture Cure Power (N=%d): %.5f\\n", N, 1 - pnorm(z_crit - z_sig) + pnorm(-z_crit - z_sig)))`;
+		},
+		generatePythonCode: (row) => {
+			const p = row.params;
+			return `# Python (SciPy) Verification: PH Mixture Cure Survival Power
+import numpy as np
+from scipy.integrate import quad
+from scipy.stats import norm
+
+n1, n2 = ${row.n1}, ${row.n2}
+N = n1 + n2
+w0, w1 = n1 / N, n2 / N
+pi0, pi1 = ${p.ctrlCureRatePi0}, ${row.effectSize}
+lam0 = np.log(2.0) / ${p.uncuredMedianMonths}
+lam1 = lam0 * ${p.uncuredHazardRatio}
+Ta, Tf = ${p.accrualDuration}, ${p.followUpAfterAccrual}
+tau = Ta + Tf
+
+def G(t): return 1.0 if (Ta <= 0 or t <= Tf) else max(0.0, (tau - t) / Ta)
+def S0(t): return pi0 + (1 - pi0) * np.exp(-lam0 * t)
+def S1(t): return pi1 + (1 - pi1) * np.exp(-lam1 * t)
+def h0(t): return (1 - pi0) * lam0 * np.exp(-lam0 * t) / S0(t)
+def h1(t): return (1 - pi1) * lam1 * np.exp(-lam1 * t) / S1(t)
+
+mu_lr, _ = quad(lambda t: (w0*S0(t)*G(t)*w1*S1(t)*G(t)/(w0*S0(t)*G(t)+w1*S1(t)*G(t))) * (h0(t)-h1(t)), 0, tau)
+var_lr, _ = quad(lambda t: (w0*S0(t)*G(t)*w1*S1(t)*G(t)/(w0*S0(t)*G(t)+w1*S1(t)*G(t))**2) * (w0*S0(t)*G(t)*h0(t)+w1*S1(t)*G(t)*h1(t)), 0, tau)
+z_sig = np.sqrt(N) * abs(mu_lr) / np.sqrt(var_lr)
+z_crit = norm.ppf(1.0 - ${row.alpha} / 2.0)
+print(f"Mixture Cure Power: {1.0 - norm.cdf(z_crit - z_sig) + norm.cdf(-z_crit - z_sig):.5f}")`;
+		},
+		references: [{
+			authors: "Wang S, Zhang J, Lu W",
+			year: 2012,
+			title: "Sample size calculation for the proportional hazards cure model",
+			journal: "Statistics in Medicine 31(29):3959-3971"
+		}, {
+			authors: "Cai C, Wang S, Lu W, Zhang J",
+			year: 2014,
+			title: "NPHMC: an R-package for estimating sample size of proportional hazards mixture cure model",
+			journal: "Computer Methods and Programs in Biomedicine 113(1):290-300"
+		}]
+	},
+	{
+		id: "matched-case-control-dupont",
+		categoryId: "domain-proportions",
+		nameEn: "Matched 1:M Case-Control Study with Correlated Exposure (Dupont 1988 · epiR::epi.sscc)",
+		nameZh: "1:M 匹配病例对照研究（含对内暴露相关性 φ）精确样本量（Dupont 1988 · epiR::epi.sscc）",
+		summaryEn: "Exact conditional Mantel-Haenszel sample size and power for 1:M individually matched or nested biobank case-control studies accounting for within-set exposure correlation φ between matched cases and controls (Dupont 1988 Biometrics; CRAN epiR::epi.sscc).",
+		summaryZh: "面向个体匹配（1:1 至 1:M）或队列嵌套病例对照（Nested Case-Control）流行病学与分子标志物研究：按 Dupont (1988, Biometrics; CRAN epiR::epi.sscc) 显式纳入匹配对内暴露相关系数 φ（规避独立性假设对不一致对比例的严重高估）。",
+		formulaLatex: "t_m = p_1\\binom{M}{m-1}p_{0+}^{m-1}q_{0+}^{M-m+1} + q_1\\binom{M}{m}p_{0-}^m q_{0-}^{M-m}, \\quad N_{\\text{case}} = \\frac{(z_{1-\\alpha/2}\\sqrt{V_1}+z_{1-\\beta}\\sqrt{V_\\psi})^2}{(E_\\psi - E_1)^2}",
+		supportedTargets: [
+			"sample_size",
+			"power",
+			"effect_size"
+		],
+		effectParamKey: "oddsRatio",
+		effectSearchBounds: () => [1.05, 20],
+		minN1: 5,
+		parameters: [
+			{
+				key: "power",
+				labelEn: "Target Statistical Power (1 - β)",
+				labelZh: "目标统计把握度 (1 - β)",
+				hintEn: "0.80 or 0.90",
+				hintZh: "常用 0.80 或 0.90",
+				type: "number",
+				defaultValue: .8,
+				min: .4,
+				max: .999,
+				step: .05,
+				allowGrid: true,
+				hideWhenTarget: "power"
+			},
+			{
+				key: "alpha",
+				labelEn: "Two-Sided Type-I Error Alpha (α)",
+				labelZh: "双侧显著性检验水准 (α)",
+				hintEn: "0.05 standard",
+				hintZh: "常取 0.05",
+				type: "number",
+				defaultValue: .05,
+				min: 1e-4,
+				max: .25,
+				step: .005,
+				allowGrid: true
+			},
+			{
+				key: "oddsRatio",
+				labelEn: "Expected Exposure Odds Ratio (OR = ψ)",
+				labelZh: "预期匹配暴露比值比 (OR = ψ)",
+				hintEn: "e.g. 2.0 or 3.0 (supports multi-grid \"1.8, 2.5, 3.0\")",
+				hintZh: "预期疾病与暴露关联的比值比（如 2.0 或 3.0；支持网格输入）",
+				type: "number",
+				defaultValue: 2.5,
+				min: 1.05,
+				max: 30,
+				step: .25,
+				allowGrid: true,
+				hideWhenTarget: "effect_size"
+			},
+			{
+				key: "p0ControlExposure",
+				labelEn: "Exposure Prevalence Among Controls (p₀)",
+				labelZh: "对照组人群暴露比例 (p₀)",
+				hintEn: "Expected proportion exposed among matched controls (e.g. 0.20, 0.30, or 0.60)",
+				hintZh: "对照组中暴露因素的预期流行率（如 0.20、0.30 或 0.60）",
+				type: "number",
+				defaultValue: .3,
+				min: .005,
+				max: .98,
+				step: .05,
+				allowGrid: true
+			},
+			{
+				key: "phiCorrelation",
+				labelEn: "Matched Case-Control Exposure Correlation (φ)",
+				labelZh: "匹配病例与对照间暴露相关系数 (φ)",
+				hintEn: "Dupont recommends φ = 0.20 when unknown (0 = independent; positive φ increases required pairs)",
+				hintZh: "Dupont 建议缺乏先验时保守取 φ = 0.20（年龄/居住地/家系匹配常导致暴露正相关 φ = 0.15~0.35）",
+				type: "number",
+				defaultValue: .2,
+				min: -.3,
+				max: .85,
+				step: .05,
+				allowGrid: true
+			},
+			{
+				key: "controlsPerCaseM",
+				labelEn: "Matched Controls per Case (M, 1:M Matching)",
+				labelZh: "每例病例匹配的对照人数 (M，即 1:M 匹配)",
+				hintEn: "M = 1 (paired 1:1), 2, 3, or 4 (diminishing statistical gains beyond M = 4)",
+				hintZh: "常用 M = 1、2、3 或 4（超过 1:4 后继续增加对照的统计效率增益极小）",
+				type: "number",
+				defaultValue: 1,
+				min: 1,
+				max: 10,
+				step: 1,
+				allowGrid: true
+			},
+			{
+				key: "n1",
+				labelEn: "Number of Matched Case Sets (N_case)",
+				labelZh: "病例组例数 / 匹配集总数 (N_case)",
+				hintEn: "Number of index cases (each matched to M controls) when solving for Power or MDES",
+				hintZh: "求解把握度或最小可检出 OR 时的病例组例数",
+				type: "number",
+				defaultValue: 81,
+				min: 5,
+				max: 5e4,
+				step: 5,
+				allowGrid: true,
+				hideWhenTarget: "sample_size"
+			},
+			{
+				key: "dropoutRate",
+				labelEn: "Incomplete Matched-Set / Specimen Attrition Rate",
+				labelZh: "匹配对缺失或生物标本不合格比例",
+				hintEn: "0 to 0.40",
+				hintZh: "0 ~ 0.40",
+				type: "number",
+				defaultValue: 0,
+				min: 0,
+				max: .5,
+				step: .05
+			}
+		],
+		evaluatePower: (n1Input, params) => {
+			const nCases = Math.max(5, Math.round(n1Input));
+			const M = Math.max(1, Math.min(12, Math.round(Number(params.controlsPerCaseM ?? 1))));
+			const nControls = nCases * M;
+			const totalN = nCases + nControls;
+			const alpha = Math.min(.4, Math.max(1e-8, Number(params.alpha ?? .05)));
+			const psi = Math.max(1.001, Number(params.oddsRatio ?? 2.5));
+			const p0 = Math.min(.99, Math.max(.005, Number(params.p0ControlExposure ?? .3)));
+			const q0 = 1 - p0;
+			const p1 = p0 * psi / (q0 + p0 * psi);
+			const q1 = 1 - p1;
+			const phiMax = Math.min(Math.sqrt(p1 * q0 / (q1 * p0)), Math.sqrt(q1 * p0 / (p1 * q0))) * .98;
+			const phiMin = -Math.min(Math.sqrt(p1 * p0 / (q1 * q0)), Math.sqrt(q1 * q0 / (p1 * p0))) * .98;
+			const phi = Math.min(phiMax, Math.max(phiMin, Number(params.phiCorrelation ?? .2)));
+			const p0Plus = Math.min(.9999, Math.max(1e-4, p0 + phi * Math.sqrt(q1 * p0 * q0 / p1)));
+			const p0Minus = Math.min(.9999, Math.max(1e-4, p0 - phi * Math.sqrt(p1 * p0 * q0 / q1)));
+			const q0Plus = 1 - p0Plus;
+			const q0Minus = 1 - p0Minus;
+			const choose = (n, k) => {
+				if (k < 0 || k > n) return 0;
+				let res = 1;
+				for (let i = 1; i <= k; i++) res = res * (n - i + 1) / i;
+				return res;
+			};
+			let e1 = 0;
+			let v1 = 0;
+			let ePsi = 0;
+			let vPsi = 0;
+			let discordantSetProb = 0;
+			for (let m = 1; m <= M; m++) {
+				const tm = p1 * choose(M, m - 1) * Math.pow(p0Plus, m - 1) * Math.pow(q0Plus, M - m + 1) + q1 * choose(M, m) * Math.pow(p0Minus, m) * Math.pow(q0Minus, M - m);
+				const pi0 = m / (M + 1);
+				const piPsi = m * psi / (m * psi + M - m + 1);
+				discordantSetProb += tm;
+				e1 += tm * pi0;
+				v1 += tm * pi0 * (1 - pi0);
+				ePsi += tm * piPsi;
+				vPsi += tm * piPsi * (1 - piPsi);
+			}
+			const zCrit = normalQuantile(1 - alpha / 2);
+			const diff = Math.abs(ePsi - e1);
+			const numUpper = Math.sqrt(nCases) * diff - zCrit * Math.sqrt(Math.max(1e-12, v1));
+			const numLower = -Math.sqrt(nCases) * diff - zCrit * Math.sqrt(Math.max(1e-12, v1));
+			const sdPsi = Math.sqrt(Math.max(1e-12, vPsi));
+			return {
+				power: Math.min(1, Math.max(0, normalCdf(numUpper / sdPsi) + normalCdf(numLower / sdPsi))),
+				n1: nCases,
+				n2: nControls,
+				totalN,
+				effectSize: Number(psi.toFixed(4)),
+				effectLabelEn: "Matched Odds Ratio",
+				effectLabelZh: "匹配比值比 OR",
+				extraMetrics: {
+					controlsPerCaseM: M,
+					caseExposurePrevalenceP1: Number(p1.toFixed(4)),
+					informativeSetProbability: Number(discordantSetProb.toFixed(4)),
+					effectivePhiUsed: Number(phi.toFixed(3))
+				}
+			};
+		},
+		generateReport: (row, lang) => {
+			const p = row.params;
+			const m = row.extraMetrics ?? {};
+			if (lang === "zh") return `依据 1:${m.controlsPerCaseM} 个体匹配病例对照研究精确样本量公式（Dupont 1988, Biometrics; CRAN epiR::epi.sscc），在对照组暴露率 p₀ = ${p.p0ControlExposure}、匹配对内暴露相关系数 φ = ${m.effectivePhiUsed}、预期比值比 OR = ${row.effectSize}（病例组暴露率 p₁ = ${m.caseExposurePrevalenceP1}，含信息非一致匹配集比例 ${(Number(m.informativeSetProbability) * 100).toFixed(1)}%）及双侧 α = ${row.alpha} 下，需入组病例 n₁ = ${row.n1} 例及匹配对照 n₂ = ${row.n2} 例（总样本 N = ${row.totalN} 例），统计把握度为 ${(row.achievedPower * 100).toFixed(2)}%。`;
+			return `Following Dupont's (1988, Biometrics; CRAN epiR::epi.sscc) 1:${m.controlsPerCaseM} matched case-control formulation with control exposure prevalence p₀ = ${p.p0ControlExposure}, within-set exposure correlation φ = ${m.effectivePhiUsed}, and odds ratio OR = ${row.effectSize} (implied case exposure p₁ = ${m.caseExposurePrevalenceP1}; informative discordant-set probability ${(Number(m.informativeSetProbability) * 100).toFixed(1)}%) at two-sided α = ${row.alpha}, enrolling n₁ = ${row.n1} cases and n₂ = ${row.n2} matched controls (Total N = ${row.totalN}) achieves ${(row.achievedPower * 100).toFixed(2)}% power.`;
+		},
+		generateRCode: (row) => {
+			const p = row.params;
+			const m = row.extraMetrics ?? {};
+			return `# R / CRAN Verification: Matched 1:M Case-Control Power (Dupont 1988 / epiR::epi.sscc)
+# Cross-check: epiR::epi.sscc(OR = ${row.effectSize}, p0 = ${p.p0ControlExposure}, n = NA, power = ${row.targetPower}, r = ${m.controlsPerCaseM}, phi.coef = ${m.effectivePhiUsed}, method = "matched")
+n_cases <- ${row.n1}; M <- ${m.controlsPerCaseM}; psi <- ${row.effectSize}; p0 <- ${p.p0ControlExposure}; phi <- ${m.effectivePhiUsed}
+q0 <- 1 - p0; p1 <- (p0 * psi) / (q0 + p0 * psi); q1 <- 1 - p1
+p0p <- p0 + phi * sqrt(q1 * p0 * q0 / p1); p0m <- p0 - phi * sqrt(p1 * p0 * q0 / q1)
+m_vec <- 1:M
+tm <- p1 * choose(M, m_vec - 1) * p0p^(m_vec - 1) * (1 - p0p)^(M - m_vec + 1) +
+      q1 * choose(M, m_vec) * p0m^m_vec * (1 - p0m)^(M - m_vec)
+pi0 <- m_vec / (M + 1); pi_psi <- (m_vec * psi) / (m_vec * psi + M - m_vec + 1)
+e1 <- sum(tm * pi0); v1 <- sum(tm * pi0 * (1 - pi0))
+e_psi <- sum(tm * pi_psi); v_psi <- sum(tm * pi_psi * (1 - pi_psi))
+z_crit <- qnorm(1 - ${row.alpha} / 2)
+pwr <- pnorm((sqrt(n_cases) * abs(e_psi - e1) - z_crit * sqrt(v1)) / sqrt(v_psi))
+cat(sprintf("Dupont Matched Case-Control Power (%d cases, %d controls): %.5f\\n", n_cases, n_cases * M, pwr))`;
+		},
+		generatePythonCode: (row) => {
+			const p = row.params;
+			const m = row.extraMetrics ?? {};
+			return `# Python (SciPy) Verification: Dupont (1988) Matched 1:M Case-Control Power
+import math
+from scipy.stats import norm
+
+n_cases, M = ${row.n1}, ${m.controlsPerCaseM}
+psi, p0, phi = ${row.effectSize}, ${p.p0ControlExposure}, ${m.effectivePhiUsed}
+q0 = 1.0 - p0
+p1 = (p0 * psi) / (q0 + p0 * psi)
+q1 = 1.0 - p1
+p0p = p0 + phi * math.sqrt(q1 * p0 * q0 / p1)
+p0m = p0 - phi * math.sqrt(p1 * p0 * q0 / q1)
+
+e1 = v1 = e_psi = v_psi = 0.0
+for m in range(1, M + 1):
+    tm = p1 * math.comb(M, m - 1) * (p0p ** (m - 1)) * ((1 - p0p) ** (M - m + 1)) + \\
+         q1 * math.comb(M, m) * (p0m ** m) * ((1 - p0m) ** (M - m))
+    pi0 = m / (M + 1.0)
+    pi_p = (m * psi) / (m * psi + M - m + 1.0)
+    e1 += tm * pi0; v1 += tm * pi0 * (1 - pi0)
+    e_psi += tm * pi_p; v_psi += tm * pi_p * (1 - pi_p)
+
+z_crit = norm.ppf(1.0 - ${row.alpha} / 2.0)
+pwr = norm.cdf((math.sqrt(n_cases) * abs(e_psi - e1) - z_crit * math.sqrt(v1)) / math.sqrt(v_psi))
+print(f"Matched Case-Control Power: {pwr:.5f}")`;
+		},
+		references: [{
+			authors: "Dupont WD",
+			year: 1988,
+			title: "Power calculations for matched case-control studies",
+			journal: "Biometrics 44(4):1157-1168"
+		}, {
+			authors: "Woodward M",
+			year: 2014,
+			title: "Epidemiology: Study Design and Data Analysis (3rd ed.), Chapter 8",
+			journal: "Chapman & Hall / CRC Press"
+		}]
+	},
+	{
+		id: "propensity-score-iptw-power",
+		categoryId: "domain-regression-mediation",
+		nameEn: "Observational Propensity-Score Weighting (IPTW / Overlap) & Target Trial Emulation Power",
+		nameZh: "真实世界倾向性评分加权（IPTW / 重叠权重）与目标试验模拟（TTE）样本量（Austin 2021 / Li 2019）",
+		summaryEn: "Power, required cohort size, Kish Variance Inflation Factor (VIF), and Effective Sample Size (ESS) for real-world EHR / registry causal inference using IPTW-ATE, IPTW-ATT, Overlap Weights (ATO), or Matching Weights calibrated to treatment prevalence and propensity-score C-statistic (Austin 2021; Li, Thomas & Li 2019).",
+		summaryZh: "面向真实世界电子病历（EHR）观察性队列与目标试验模拟（Target Trial Emulation）因果推断：根据暴露比例与倾向性评分区分度 C 统计量（混杂强度），精确积分计算逆概率加权（IPTW-ATE / ATT）、最小渐近方差重叠权重（Overlap Weights, Li et al. 2019）及匹配权重的方差膨胀因子 VIF、Kish 有效样本量 ESS 与所需总样本量（Austin 2021, Statistics in Medicine）。",
+		formulaLatex: "\\operatorname{VIF}_h = \\pi_{\\text{trt}}(1-\\pi_{\\text{trt}})\\frac{\\mathbb{E}\\!\\left[h(e)^2 / \\{e(1-e)\\}\\right]}{\\big(\\mathbb{E}[h(e)]\\big)^2}, \\quad \\operatorname{ESS} = \\frac{N}{\\operatorname{VIF}_h}, \\quad Z = \\frac{|\\Delta|}{\\sigma}\\sqrt{\\frac{N\\pi_{\\text{trt}}(1-\\pi_{\\text{trt}})}{\\operatorname{VIF}_h}}",
+		supportedTargets: [
+			"sample_size",
+			"power",
+			"effect_size"
+		],
+		effectParamKey: "standardizedDiffD",
+		effectSearchBounds: () => [.02, 2.5],
+		minN1: 10,
+		parameters: [
+			{
+				key: "weightEstimand",
+				labelEn: "Propensity-Score Balancing Weight & Causal Estimand",
+				labelZh: "倾向性评分均衡加权策略与目标因果效应量",
+				hintEn: "IPTW-ATE (1/e), IPTW-ATT, Overlap Weights ATO [e(1-e), minimum variance], or Matching Weights ATM",
+				hintZh: "IPTW-ATE（全人群平均处理效应）、IPTW-ATT（处理组效应）、Overlap 重叠权重（极值稳健最小方差）或匹配权重",
+				type: "select",
+				defaultValue: "iptw_ate",
+				options: [
+					{
+						value: "iptw_ate",
+						labelEn: "IPTW — Average Treatment Effect in Whole Population (ATE, h(e) = 1 · Austin 2021)",
+						labelZh: "逆概率加权 IPTW — 全人群平均因果效应 (ATE, Austin 2021)"
+					},
+					{
+						value: "overlap_ato",
+						labelEn: "Overlap Weights — Clinical Equipoise Population (ATO, h(e) = e(1-e) · Li et al. 2019)",
+						labelZh: "重叠权重 Overlap Weights — 临床均势人群最小方差估计 (ATO, Li 2019)"
+					},
+					{
+						value: "iptw_att",
+						labelEn: "IPTW-ATT — Average Treatment Effect on the Treated (ATT, h(e) = e)",
+						labelZh: "逆概率加权 IPTW-ATT — 实际暴露人群平均处理效应 (ATT)"
+					},
+					{
+						value: "matching_atm",
+						labelEn: "Matching Weights — Smooth 1:1 Caliper Propensity Matching Analog (ATM, Li & Greene 2013)",
+						labelZh: "匹配权重 Matching Weights — 等效 1:1 卡钳倾向评分匹配 (ATM)"
+					}
+				]
+			},
+			{
+				key: "power",
+				labelEn: "Target Statistical Power (1 - β)",
+				labelZh: "目标统计把握度 (1 - β)",
+				hintEn: "0.80 or 0.90",
+				hintZh: "常用 0.80 或 0.90",
+				type: "number",
+				defaultValue: .8,
+				min: .4,
+				max: .999,
+				step: .05,
+				allowGrid: true,
+				hideWhenTarget: "power"
+			},
+			{
+				key: "alpha",
+				labelEn: "Two-Sided Type-I Error Alpha (α)",
+				labelZh: "双侧显著性检验水准 (α)",
+				hintEn: "0.05 standard",
+				hintZh: "常取 0.05",
+				type: "number",
+				defaultValue: .05,
+				min: 1e-4,
+				max: .25,
+				step: .005,
+				allowGrid: true
+			},
+			{
+				key: "standardizedDiffD",
+				labelEn: "Target Causal Standardized Effect Size (d = |Δ| / σ or Arcsine h)",
+				labelZh: "目标标准化因果效应量 (Cohen d = |Δ| / σ)",
+				hintEn: "0.20 small, 0.35 moderate, 0.50 medium clinical effect (supports grid \"0.20, 0.30, 0.40\")",
+				hintZh: "0.20 小效应、0.35 中偏小、0.50 中等因果效应（支持网格输入）",
+				type: "number",
+				defaultValue: .25,
+				min: .02,
+				max: 3,
+				step: .05,
+				allowGrid: true,
+				hideWhenTarget: "effect_size"
+			},
+			{
+				key: "treatmentPrevalence",
+				labelEn: "Real-World Treatment / Exposure Prevalence (π_trt)",
+				labelZh: "真实世界队列中接受新药/暴露的比例 (π_trt)",
+				hintEn: "Proportion treated in observational cohort (e.g. 0.20 or 0.30 for newly approved therapy)",
+				hintZh: "观察性队列中实际接受目标干预的样本比例（如新药上市初期常为 0.15~0.35）",
+				type: "number",
+				defaultValue: .3,
+				min: .02,
+				max: .95,
+				step: .05,
+				allowGrid: true
+			},
+			{
+				key: "psCStatistic",
+				labelEn: "Anticipated Propensity-Score Model C-Statistic / AUROC (C_PS)",
+				labelZh: "倾向性评分模型预期区分度 C 统计量 / AUROC (C_PS)",
+				hintEn: "0.50 = no confounding (RCT); 0.65–0.75 moderate confounding; ≥ 0.80 strong confounding / positivity risk",
+				hintZh: "0.50 等同随机试验；0.65~0.75 中度适应证混杂；≥ 0.80 强混杂（IPTW 方差急剧膨胀，重叠权重优势显著）",
+				type: "number",
+				defaultValue: .75,
+				min: .5,
+				max: .92,
+				step: .05,
+				allowGrid: true
+			},
+			{
+				key: "outcomeR2Prog",
+				labelEn: "Prognostic Variance Explained by Doubly-Robust Outcome Covariates (R²_Y)",
+				labelZh: "双重稳健（AIPW）结局回归协变量解释方差比例 (R²_Y)",
+				hintEn: "0 for unadjusted weighted difference; 0.15–0.30 if using AIPW / doubly-robust covariate adjustment",
+				hintZh: "0 为纯加权均值比较；若采用双重稳健（AIPW）结局协变量调整可设 0.15~0.30",
+				type: "number",
+				defaultValue: 0,
+				min: 0,
+				max: .8,
+				step: .05
+			},
+			{
+				key: "n1",
+				labelEn: "Treated Subjects in Cohort (n₁ = N · π_trt)",
+				labelZh: "队列中暴露组/治疗组患者数 (n₁ = N · π_trt)",
+				hintEn: "Number of treated patients when solving for Power or MDES (total cohort N = n₁ / π_trt)",
+				hintZh: "求解把握度或最小可检出效应时的治疗组患者数（总队列 N = n₁ / π_trt）",
+				type: "number",
+				defaultValue: 200,
+				min: 10,
+				max: 5e5,
+				step: 20,
+				allowGrid: true,
+				hideWhenTarget: "sample_size"
+			},
+			{
+				key: "dropoutRate",
+				labelEn: "Eligibility / PS Trimming / Missing Data Exclusion Rate",
+				labelZh: "倾向评分修剪（Trimming）或随访缺失剔除率",
+				hintEn: "e.g. 0.05–0.15 if Crump [0.1, 0.9] positivity trimming is planned",
+				hintZh: "如计划实施 Crump [0.1, 0.9] 极端倾向评分修剪可设 0.05~0.15",
+				type: "number",
+				defaultValue: 0,
+				min: 0,
+				max: .6,
+				step: .05
+			}
+		],
+		evaluatePower: (n1Input, params) => {
+			const pi = Math.min(.95, Math.max(.02, Number(params.treatmentPrevalence ?? .3)));
+			const n1 = Math.max(10, Math.round(n1Input));
+			const n2 = Math.max(10, Math.round(n1 * (1 - pi) / pi));
+			const totalN = n1 + n2;
+			const alpha = Math.min(.4, Math.max(1e-8, Number(params.alpha ?? .05)));
+			const d = Math.max(.001, Number(params.standardizedDiffD ?? .25));
+			const cPs = Math.min(.93, Math.max(.5, Number(params.psCStatistic ?? .75)));
+			const r2Y = Math.min(.85, Math.max(0, Number(params.outcomeR2Prog ?? 0)));
+			const { vif } = computePropensityWeightingVif(pi, cPs, String(params.weightEstimand ?? "iptw_ate"));
+			const effectiveTotalN = totalN / vif;
+			const seStd = Math.sqrt(vif * (1 - r2Y) / (totalN * pi * (1 - pi)));
+			const zSig = d / Math.max(1e-12, seStd);
+			const zCrit = normalQuantile(1 - alpha / 2);
+			return {
+				power: Math.min(1, Math.max(0, 1 - normalCdf(zCrit - zSig) + normalCdf(-zCrit - zSig))),
+				n1,
+				n2,
+				totalN,
+				effectSize: Number(d.toFixed(4)),
+				effectLabelEn: "Causal Effect d",
+				effectLabelZh: "标准化因果效应 d",
+				extraMetrics: {
+					weightingVif: Number(vif.toFixed(4)),
+					kishEffectiveSampleSize: Math.round(effectiveTotalN),
+					essRetentionPct: Number((100 / vif).toFixed(1)),
+					psCStatistic: cPs
+				}
+			};
+		},
+		generateReport: (row, lang) => {
+			const p = row.params;
+			const m = row.extraMetrics ?? {};
+			const scheme = String(p.weightEstimand ?? "iptw_ate").toUpperCase();
+			if (lang === "zh") return `依据观察性队列倾向性评分加权效能模型（Austin 2021, Statistics in Medicine; Li, Thomas & Li 2019），在真实世界治疗暴露比例 π_trt = ${p.treatmentPrevalence}、倾向性评分模型区分度 C_PS = ${p.psCStatistic}（采用 ${scheme} 加权策略，权重方差膨胀因子 VIF = ${m.weightingVif}，Kish 有效样本保留率 ${m.essRetentionPct}%）及双侧 α = ${row.alpha} 下，检出标准化因果效应 d = ${row.effectSize} 共需真实世界总队列 N = ${row.totalN} 例（其中暴露组 n₁ = ${row.n1} 例、非暴露对照组 n₂ = ${row.n2} 例，加权后等效样本量 ESS = ${m.kishEffectiveSampleSize} 例），统计把握度为 ${(row.achievedPower * 100).toFixed(2)}%。`;
+			return `Using the propensity-score weighting power framework (Austin 2021, Statistics in Medicine; Li, Thomas & Li 2019) at treatment prevalence π_trt = ${p.treatmentPrevalence} and propensity-score C-statistic C_PS = ${p.psCStatistic} (${scheme} weights: Kish Variance Inflation Factor VIF = ${m.weightingVif}, retaining ${m.essRetentionPct}% effective sample size), detecting a standardized causal effect of d = ${row.effectSize} at two-sided α = ${row.alpha} requires a cohort of N = ${row.totalN} subjects (n₁ = ${row.n1} treated, n₂ = ${row.n2} untreated; Kish ESS = ${m.kishEffectiveSampleSize}), achieving ${(row.achievedPower * 100).toFixed(2)}% power.`;
+		},
+		generateRCode: (row) => {
+			const p = row.params;
+			const m = row.extraMetrics ?? {};
+			return `# R Verification: Propensity-Score Weighting Power & Kish ESS (Austin 2021 / Li et al. 2019)
+N <- ${row.totalN}; pi_trt <- ${p.treatmentPrevalence}; d <- ${row.effectSize}
+vif_w <- ${m.weightingVif} # Calibrated at PS C-statistic = ${p.psCStatistic} (${p.weightEstimand})
+se_d <- sqrt(vif_w * (1 - ${p.outcomeR2Prog}) / (N * pi_trt * (1 - pi_trt)))
+z_crit <- qnorm(1 - ${row.alpha} / 2)
+pwr <- 1 - pnorm(z_crit - d / se_d) + pnorm(-z_crit - d / se_d)
+cat(sprintf("PS Weighted Cohort Power (N=%d, ESS=%d, VIF=%.3f): %.5f\\n", N, round(N / vif_w), vif_w, pwr))`;
+		},
+		generatePythonCode: (row) => {
+			const p = row.params;
+			const m = row.extraMetrics ?? {};
+			return `# Python (SciPy) Verification: Propensity-Score Weighting Power
+import numpy as np
+from scipy.stats import norm
+
+N, pi_trt, d, vif_w = ${row.totalN}, ${p.treatmentPrevalence}, ${row.effectSize}, ${m.weightingVif}
+se_d = np.sqrt(vif_w * (1.0 - ${p.outcomeR2Prog}) / (N * pi_trt * (1.0 - pi_trt)))
+z_crit = norm.ppf(1.0 - ${row.alpha} / 2.0)
+pwr = 1.0 - norm.cdf(z_crit - d / se_d) + norm.cdf(-z_crit - d / se_d)
+print(f"Achieved Power (ESS={N/vif_w:.0f}, VIF={vif_w:.3f}): {pwr:.5f}")`;
+		},
+		references: [
+			{
+				authors: "Austin PC",
+				year: 2021,
+				title: "Informing power and sample size calculations when using inverse probability of treatment weighting using the propensity score",
+				journal: "Statistics in Medicine 40(27):6150-6163"
+			},
+			{
+				authors: "Li F, Thomas LE, Li F",
+				year: 2019,
+				title: "Addressing extreme propensity scores via the overlap weights",
+				journal: "American Journal of Epidemiology 188(1):250-257"
+			},
+			{
+				authors: "Hernán MA, Robins JM",
+				year: 2016,
+				title: "Using big data to emulate a target trial when a randomized trial is not available",
+				journal: "American Journal of Epidemiology 183(8):758-764"
+			}
+		]
+	},
+	{
+		id: "smart-mrt-adaptive-design",
+		categoryId: "domain-clustered-longitudinal",
+		nameEn: "Two-Stage SMART Dynamic Treatment Regime & mHealth Micro-Randomized Trial (MRT)",
+		nameZh: "序贯多阶段适应性随机试验（SMART 动态治疗策略）与数字医疗微随机试验（MRT）样本量",
+		summaryEn: "Power and sample size for two-stage Sequential Multiple Assignment Randomized Trials comparing embedded Dynamic Treatment Regimes (Murphy 2005; Oetting et al. 2011) and digital-health / wearable Micro-Randomized Trials (Liao et al. 2016 Statistics in Medicine MRTSampleSize).",
+		summaryZh: "覆盖行为医学/精神科/慢病管理常用的两阶段序贯多阶段适应性随机试验（SMART：按初期应答率重随机化并比较内嵌动态治疗策略 DTR，Murphy 2005 / Oetting 2011），以及移动医疗/可穿戴设备即时适应性干预（JITAI）微随机试验（MRT：纳入数百个决策时间点与可用率的小样本 F 检验，Liao et al. 2016 MRTSampleSize）。",
+		formulaLatex: "\\operatorname{Var}_{\\text{SMART}}(\\hat{\\mu}_1-\\hat{\\mu}_2) = \\sigma^2\\!\\left(\\frac{2-\\gamma_1}{n_1}+\\frac{2-\\gamma_2}{n_2}\\right), \\quad \\lambda_{\\text{MRT}} = N T_{\\text{dec}} \\tau_{\\text{avail}} p(1-p) d_{\\text{prox}}^2",
+		supportedTargets: [
+			"sample_size",
+			"power",
+			"effect_size"
+		],
+		effectParamKey: "standardizedEffectD",
+		effectSearchBounds: () => [.01, 2.5],
+		minN1: 8,
+		parameters: [
+			{
+				key: "adaptiveTrialType",
+				labelEn: "Sequential / Digital Intervention Design",
+				labelZh: "多阶段动态策略或微随机试验设计类型",
+				hintEn: "Two-stage SMART comparing embedded DTRs (Murphy 2005) or wearable/mobile MRT (Liao et al. 2016)",
+				hintZh: "两阶段 SMART 内嵌动态治疗策略对比（Murphy 2005），或数字医疗/可穿戴设备微随机试验 MRT（Liao 2016）",
+				type: "select",
+				defaultValue: "smart_two_stage_dtr",
+				options: [{
+					value: "smart_two_stage_dtr",
+					labelEn: "Two-Stage SMART Comparing Embedded Dynamic Treatment Regimes (Murphy 2005 / Oetting 2011)",
+					labelZh: "两阶段 SMART 内嵌动态治疗策略 (DTR) 比较 (Murphy 2005)"
+				}, {
+					value: "mrt_proximal_excursion",
+					labelEn: "Digital Health / Wearable Micro-Randomized Trial (MRT · Liao et al. 2016 MRTSampleSize)",
+					labelZh: "数字医疗 JITAI 微随机试验近端效应检验 (MRT · Liao 2016)"
+				}]
+			},
+			{
+				key: "power",
+				labelEn: "Target Statistical Power (1 - β)",
+				labelZh: "目标统计把握度 (1 - β)",
+				hintEn: "0.80 or 0.90",
+				hintZh: "常用 0.80 或 0.90",
+				type: "number",
+				defaultValue: .8,
+				min: .4,
+				max: .999,
+				step: .05,
+				allowGrid: true,
+				hideWhenTarget: "power"
+			},
+			{
+				key: "alpha",
+				labelEn: "Two-Sided Type-I Error Alpha (α)",
+				labelZh: "双侧显著性检验水准 (α)",
+				hintEn: "0.05 standard (or 0.025 Bonferroni when comparing multiple DTR pairs)",
+				hintZh: "单对策略比较常取 0.05；多对内嵌策略同时比较可取 Bonferroni 校正值",
+				type: "number",
+				defaultValue: .05,
+				min: 1e-4,
+				max: .25,
+				step: .005,
+				allowGrid: true
+			},
+			{
+				key: "standardizedEffectD",
+				labelEn: "Standardized DTR Difference (SMART d) or Proximal Excursion Effect (MRT d_prox)",
+				labelZh: "标准化动态策略效应量 d（SMART）或单次推送近端效应 d_prox（MRT）",
+				hintEn: "SMART: d ≈ 0.35–0.50 between DTRs; MRT: d_prox ≈ 0.06–0.12 per decision point across hundreds of prompts",
+				hintZh: "SMART 动态策略间常取 d = 0.35~0.50；MRT 单次即时推送近端效应通常较小（如 d_prox = 0.06~0.12）",
+				type: "number",
+				defaultValue: .4,
+				min: .01,
+				max: 2.5,
+				step: .02,
+				allowGrid: true,
+				hideWhenTarget: "effect_size"
+			},
+			{
+				key: "stage1ResponseRate1",
+				labelEn: "Stage-1 Response Rate in Initial Arm A₁ = +1 (γ₁)",
+				labelZh: "第一阶段初始方案 1 早期应答率 (γ₁)",
+				hintEn: "Proportion responding in Stage 1 (non-responders 1 - γ₁ are re-randomized 1:1 in Stage 2)",
+				hintZh: "第一阶段应答继续原方案的比例（无应答者 1 - γ₁ 进入第二阶段 1:1 二次随机化）",
+				type: "number",
+				defaultValue: .5,
+				min: .05,
+				max: .95,
+				step: .05,
+				allowGrid: true,
+				visibleWhen: (v) => String(v.adaptiveTrialType ?? "smart_two_stage_dtr") === "smart_two_stage_dtr"
+			},
+			{
+				key: "stage1ResponseRate2",
+				labelEn: "Stage-1 Response Rate in Initial Arm A₁ = -1 (γ₂)",
+				labelZh: "第一阶段初始方案 2 早期应答率 (γ₂)",
+				hintEn: "Stage-1 response proportion in second initial arm (e.g. 0.50)",
+				hintZh: "另一初始治疗组的第一阶段应答比例（如 0.50）",
+				type: "number",
+				defaultValue: .5,
+				min: .05,
+				max: .95,
+				step: .05,
+				visibleWhen: (v) => String(v.adaptiveTrialType ?? "smart_two_stage_dtr") === "smart_two_stage_dtr"
+			},
+			{
+				key: "decisionPointsT",
+				labelEn: "Total Micro-Randomization Decision Timepoints per Subject (T_dec)",
+				labelZh: "每名受试者随访期内总微随机决策时间点数 (T_dec)",
+				hintEn: "e.g. 210 decision points (42 days × 5 prompts/day in HeartSteps; or 60 for 30 days × 2/day)",
+				hintZh: "如 42 天每天 5 次决策共 T = 210 个微随机时间点（HeartSteps 经典设计）",
+				type: "number",
+				defaultValue: 210,
+				min: 5,
+				max: 5e3,
+				step: 10,
+				allowGrid: true,
+				visibleWhen: (v) => String(v.adaptiveTrialType ?? "smart_two_stage_dtr") === "mrt_proximal_excursion"
+			},
+			{
+				key: "availabilityTau",
+				labelEn: "Average Participant Availability Fraction (τ_avail)",
+				labelZh: "决策点受试者平均可干预可用率 (τ_avail)",
+				hintEn: "Proportion of decision times user is eligible/available (e.g. not driving or snoozed; typically 0.60–0.85)",
+				hintZh: "受试者处于可接收推送状态（非驾驶/非免打扰/在线）的平均比例（常为 0.60~0.85）",
+				type: "number",
+				defaultValue: .75,
+				min: .1,
+				max: 1,
+				step: .05,
+				allowGrid: true,
+				visibleWhen: (v) => String(v.adaptiveTrialType ?? "smart_two_stage_dtr") === "mrt_proximal_excursion"
+			},
+			{
+				key: "randomizationProbP",
+				labelEn: "Micro-Randomization Intervention Probability (p_rand)",
+				labelZh: "单次决策点推送干预的微随机概率 (p_rand)",
+				hintEn: "e.g. 0.40 or 0.50 probability of delivering JITAI prompt when available",
+				hintZh: "可用状态下触发即时干预推送的随机化概率（如 0.40 或 0.50，平衡干预疲劳与统计效率）",
+				type: "number",
+				defaultValue: .4,
+				min: .05,
+				max: .95,
+				step: .05,
+				visibleWhen: (v) => String(v.adaptiveTrialType ?? "smart_two_stage_dtr") === "mrt_proximal_excursion"
+			},
+			{
+				key: "trendDegreesQ",
+				labelEn: "Proximal Effect Basis Degrees of Freedom (q)",
+				labelZh: "近端效应时间趋势参数自由度 (q)",
+				hintEn: "q = 1 for average constant proximal effect; q = 2 for intercept + linear habituation slope over time",
+				hintZh: "q = 1 检验平均恒定近端效应；q = 2 同时检验初始效应与随时间习惯化线性衰减斜率",
+				type: "number",
+				defaultValue: 1,
+				min: 1,
+				max: 4,
+				step: 1,
+				visibleWhen: (v) => String(v.adaptiveTrialType ?? "smart_two_stage_dtr") === "mrt_proximal_excursion"
+			},
+			{
+				key: "n1",
+				labelEn: "Subjects per Stage-1 Arm (SMART n₁) or Total Participants (MRT N)",
+				labelZh: "第一阶段每臂人数（SMART n₁）或微随机总受试者数（MRT N）",
+				hintEn: "Stage-1 arm size n₁ (Total = 2·n₁) in SMART, or total enrolled users N in MRT",
+				hintZh: "SMART 模式下为第一阶段每组人数 n₁；MRT 模式下为总入组受试者数 N",
+				type: "number",
+				defaultValue: 80,
+				min: 8,
+				max: 2e4,
+				step: 5,
+				allowGrid: true,
+				hideWhenTarget: "sample_size"
+			},
+			{
+				key: "dropoutRate",
+				labelEn: "Participant Attrition / App Uninstall Rate",
+				labelZh: "受试者脱落或数字应用卸载率",
+				hintEn: "0 to 0.50 (e.g. 0.15 for behavioral / mHealth trials)",
+				hintZh: "行为与数字医疗试验常见脱落率 0.10~0.20",
+				type: "number",
+				defaultValue: .1,
+				min: 0,
+				max: .6,
+				step: .05
+			}
+		],
+		evaluatePower: (n1Input, params) => {
+			const mode = String(params.adaptiveTrialType ?? "smart_two_stage_dtr");
+			const alpha = Math.min(.4, Math.max(1e-8, Number(params.alpha ?? .05)));
+			const d = Math.max(.005, Number(params.standardizedEffectD ?? .4));
+			if (mode === "mrt_proximal_excursion") {
+				const N = Math.max(8, Math.round(n1Input));
+				const T = Math.max(2, Math.round(Number(params.decisionPointsT ?? 210)));
+				const tauAvail = Math.min(1, Math.max(.05, Number(params.availabilityTau ?? .75)));
+				const pRand = Math.min(.95, Math.max(.05, Number(params.randomizationProbP ?? .4)));
+				const q = Math.max(1, Math.min(4, Math.round(Number(params.trendDegreesQ ?? 1))));
+				const df2 = Math.max(2, N - q - 1);
+				const lambdaMrt = N * T * tauAvail * pRand * (1 - pRand) * d * d;
+				const fCrit = fDistQuantile(1 - alpha, q, df2);
+				return {
+					power: Math.min(1, Math.max(0, 1 - nonCentralFCdf(fCrit, q, df2, lambdaMrt))),
+					n1: N,
+					totalN: N,
+					effectSize: Number(d.toFixed(4)),
+					effectLabelEn: "Proximal Effect d_prox",
+					effectLabelZh: "近端效应 d_prox",
+					extraMetrics: {
+						totalMicroRandomizations: Math.round(N * T * tauAvail),
+						expectedPromptsPerUser: Number((T * tauAvail * pRand).toFixed(1)),
+						denominatorDf: df2,
+						nonCentralityLambda: Number(lambdaMrt.toFixed(3))
+					}
+				};
+			}
+			const n1 = Math.max(8, Math.round(n1Input));
+			const n2 = n1;
+			const totalN = n1 + n2;
+			const g1 = Math.min(.98, Math.max(.02, Number(params.stage1ResponseRate1 ?? .5)));
+			const g2 = Math.min(.98, Math.max(.02, Number(params.stage1ResponseRate2 ?? .5)));
+			const varFactor = (2 - g1) / n1 + (2 - g2) / n2;
+			const zSig = d / Math.sqrt(Math.max(1e-12, varFactor));
+			const zCrit = normalQuantile(1 - alpha / 2);
+			return {
+				power: Math.min(1, Math.max(0, 1 - normalCdf(zCrit - zSig) + normalCdf(-zCrit - zSig))),
+				n1,
+				n2,
+				totalN,
+				effectSize: Number(d.toFixed(4)),
+				effectLabelEn: "DTR Effect Size d",
+				effectLabelZh: "动态策略效应 d",
+				extraMetrics: {
+					smartDesignInflationFactor: Number((.5 * (2 - g1 + (2 - g2))).toFixed(3)),
+					expectedStage2ReRandomized: Math.round(n1 * (1 - g1) + n2 * (1 - g2))
+				}
+			};
+		},
+		generateReport: (row, lang) => {
+			const p = row.params;
+			const m = row.extraMetrics ?? {};
+			const isMrt = String(p.adaptiveTrialType ?? "smart_two_stage_dtr") === "mrt_proximal_excursion";
+			if (lang === "zh") return isMrt ? `依据数字医疗微随机试验（Micro-Randomized Trial, MRT）小样本非中心 F 检验公式（Liao et al. 2016, Statistics in Medicine, MRTSampleSize），每名受试者经历 T = ${p.decisionPointsT} 个决策时间点（平均可用率 τ = ${p.availabilityTau}，单次推送概率 p = ${p.randomizationProbP}，人均接收推送约 ${m.expectedPromptsPerUser} 次），在显著性水准 α = ${row.alpha}（趋势自由度 q = ${p.trendDegreesQ}）下检出标准化近端干预效应 d_prox = ${row.effectSize} 仅需受试者 N = ${row.totalN} 例（全试验累计约 ${m.totalMicroRandomizations} 人次有效微随机决策），把握度达 ${(row.achievedPower * 100).toFixed(2)}%。` : `依据两阶段序贯多阶段适应性随机试验（SMART）内嵌动态治疗策略（DTR）逆概率加权方差公式（Murphy 2005; Oetting et al. 2011），在第一阶段两组应答率 γ₁ = ${p.stage1ResponseRate1}、γ₂ = ${p.stage1ResponseRate2}（无应答者进入第二阶段 1:1 二次随机化，SMART 方差膨胀系数 = ${m.smartDesignInflationFactor}）及双侧 α = ${row.alpha} 下，检出两条跨初始方案动态治疗策略间标准化效应量 d = ${row.effectSize} 需第一阶段每臂 n₁ = ${row.n1}、n₂ = ${row.n2} 例（总入组 N = ${row.totalN} 例，预期 ${m.expectedStage2ReRandomized} 例进入二阶段重随机），把握度为 ${(row.achievedPower * 100).toFixed(2)}%。`;
+			return isMrt ? `Following the mHealth Micro-Randomized Trial (MRT) small-sample non-central F formulation (Liao et al. 2016, Statistics in Medicine, MRTSampleSize) across T = ${p.decisionPointsT} decision points per participant (average availability τ = ${p.availabilityTau}, randomization probability p = ${p.randomizationProbP}; ~${m.expectedPromptsPerUser} prompts/user), detecting a standardized proximal excursion effect of d_prox = ${row.effectSize} (q = ${p.trendDegreesQ} df) at α = ${row.alpha} requires N = ${row.totalN} participants (~${m.totalMicroRandomizations} available micro-randomizations), achieving ${(row.achievedPower * 100).toFixed(2)}% power.` : `Using the two-stage SMART embedded Dynamic Treatment Regime (DTR) weighted-mean variance formula (Murphy 2005; Oetting et al. 2011) with Stage-1 response rates γ₁ = ${p.stage1ResponseRate1} and γ₂ = ${p.stage1ResponseRate2} (SMART inflation factor = ${m.smartDesignInflationFactor} relative to a 2-arm RCT), detecting a standardized DTR difference of d = ${row.effectSize} at two-sided α = ${row.alpha} requires n₁ = ${row.n1} and n₂ = ${row.n2} subjects per Stage-1 arm (Total N = ${row.totalN}; ~${m.expectedStage2ReRandomized} Stage-2 re-randomized non-responders) for ${(row.achievedPower * 100).toFixed(2)}% power.`;
+		},
+		generateRCode: (row) => {
+			const p = row.params;
+			if (String(p.adaptiveTrialType ?? "smart_two_stage_dtr") === "mrt_proximal_excursion") return `# R Verification: mHealth Micro-Randomized Trial Power (Liao et al. 2016 / MRTSampleSize)
+N <- ${row.totalN}; T_dec <- ${p.decisionPointsT}; tau <- ${p.availabilityTau}; p_rand <- ${p.randomizationProbP}
+d_prox <- ${row.effectSize}; q_df <- ${p.trendDegreesQ}; df2 <- N - q_df - 1
+lam <- N * T_dec * tau * p_rand * (1 - p_rand) * d_prox^2
+f_crit <- qf(1 - ${row.alpha}, df1 = q_df, df2 = df2)
+pwr <- 1 - pf(f_crit, df1 = q_df, df2 = df2, ncp = lam)
+cat(sprintf("MRT Small-Sample F Power (N=%d, T=%d): %.5f\\n", N, T_dec, pwr))`;
+			return `# R Verification: Two-Stage SMART Dynamic Treatment Regime Power (Murphy 2005 / Oetting 2011)
+n1 <- ${row.n1}; n2 <- ${row.n2}; g1 <- ${p.stage1ResponseRate1}; g2 <- ${p.stage1ResponseRate2}
+d <- ${row.effectSize}; alpha <- ${row.alpha}
+se_d <- sqrt((2 - g1) / n1 + (2 - g2) / n2)
+z_crit <- qnorm(1 - alpha / 2)
+pwr <- 1 - pnorm(z_crit - d / se_d) + pnorm(-z_crit - d / se_d)
+cat(sprintf("SMART Embedded DTR Power (Total N=%d): %.5f\\n", n1 + n2, pwr))`;
+		},
+		generatePythonCode: (row) => {
+			const p = row.params;
+			const isMrt = String(p.adaptiveTrialType ?? "smart_two_stage_dtr") === "mrt_proximal_excursion";
+			return `# Python (SciPy) Verification: ${isMrt ? "Micro-Randomized Trial (MRT)" : "Two-Stage SMART DTR"} Power
+import numpy as np
+from scipy.stats import f, ncf, norm
+
+${isMrt ? `N, T_dec, tau, p_r, d, q = ${row.totalN}, ${p.decisionPointsT}, ${p.availabilityTau}, ${p.randomizationProbP}, ${row.effectSize}, ${p.trendDegreesQ}
+df2 = N - q - 1
+lam = N * T_dec * tau * p_r * (1.0 - p_r) * d**2
+pwr = 1.0 - ncf.cdf(f.ppf(1.0 - ${row.alpha}, q, df2), q, df2, lam)` : `n1, n2, g1, g2, d = ${row.n1}, ${row.n2}, ${p.stage1ResponseRate1}, ${p.stage1ResponseRate2}, ${row.effectSize}
+se = np.sqrt((2.0 - g1) / n1 + (2.0 - g2) / n2)
+z_crit = norm.ppf(1.0 - ${row.alpha} / 2.0)
+pwr = 1.0 - norm.cdf(z_crit - d / se) + norm.cdf(-z_crit - d / se)`}
+print(f"Achieved Power: {pwr:.5f}")`;
+		},
+		references: [
+			{
+				authors: "Murphy SA",
+				year: 2005,
+				title: "An experimental design for the development of adaptive treatment strategies",
+				journal: "Statistics in Medicine 24(10):1455-1481"
+			},
+			{
+				authors: "Liao P, Klasnja P, Tewari A, Murphy SA",
+				year: 2016,
+				title: "Sample size calculations for micro-randomized trials in mHealth",
+				journal: "Statistics in Medicine 35(12):1944-1971"
+			},
+			{
+				authors: "Oetting AI, Levy JA, Weiss RD, Murphy SA",
+				year: 2011,
+				title: "Statistical methodology for a SMART design in the development of adaptive treatment strategies",
+				journal: "Causality and Psychopathology (Oxford University Press), pp. 179-205"
+			}
+		]
+	},
+	{
+		id: "ccc-and-mrmc-diagnostic",
+		categoryId: "domain-diagnostic-agreement",
+		nameEn: "Lin's Concordance Correlation (CCC) & Multi-Reader Multi-Case (MRMC) Imaging ROC",
+		nameZh: "Lin 一致性相关系数（CCC）与多阅片者多病例（MRMC 影像 AI）诊断 ROC 样本量",
+		summaryEn: "Exact Fisher Z_c assay/platform reproducibility sample size for Lin's Concordance Correlation Coefficient ρ_c incorporating location and scale bias (Lin 1989, 1992 Biometrics; epiR::epi.ssccc) and Obuchowski-Rockette-Hillis Multi-Reader Multi-Case (MRMC) diagnostic imaging ROC study power across J readers and N cases (Obuchowski 1998, 2000; Hillis 2007).",
+		summaryZh: "覆盖定量检测/数字病理/组学平台重现性评价的金标准 Lin 一致性相关系数（ρ_c：同时惩罚均值偏移与尺度失真，Lin 1989/1992 Biometrics），以及医学影像与放射科 AI 辅助诊断审评核心的多阅片者多病例（MRMC）Obuchowski-Rockette-Hillis 混合效应方差分析 ROC AUC 样本量设计（同时纳入阅片者人数 J 与病例数 N）。",
+		formulaLatex: "\\sigma_{Z_c}^2 = \\frac{1}{n-2}\\!\\left[\\frac{(1-r^2)\\rho_c^2}{(1-\\rho_c^2)r^2} + \\frac{2\\rho_c^3(1-\\rho_c)u^2}{r(1-\\rho_c^2)^2} - \\frac{\\rho_c^4 u^4}{2r^2(1-\\rho_c^2)^2}\\right], \\; \\operatorname{Var}_{\\text{MRMC}} = \\frac{2}{J}\\!\\left[\\sigma_{\\tau R}^2 + \\sigma_c^2\\big(1-r_1+(J-1)(r_2-r_3)\\big)\\right]",
+		supportedTargets: [
+			"sample_size",
+			"power",
+			"effect_size"
+		],
+		effectParamKey: "expectedMetric1",
+		effectSearchBounds: (p) => [Math.min(.99, Number(p.nullBenchmark0 ?? .85) + .005), .999],
+		minN1: 8,
+		parameters: [
+			{
+				key: "studyModality",
+				labelEn: "Diagnostic / Assay Validation Framework",
+				labelZh: "定量一致性或影像多阅片者验证模型",
+				hintEn: "Lin's Concordance Correlation Coefficient (CCC ρ_c) or Obuchowski-Rockette Multi-Reader Multi-Case (MRMC) ROC",
+				hintZh: "Lin 一致性相关系数（CCC ρ_c 定量方法比对）或 Obuchowski-Rockette 多阅片者多病例（MRMC）影像 ROC 研究",
+				type: "select",
+				defaultValue: "lin_ccc_assay",
+				options: [{
+					value: "lin_ccc_assay",
+					labelEn: "Lin's Concordance Correlation Coefficient ρ_c Assay / Biomarker Equivalence (Lin 1989, 1992)",
+					labelZh: "Lin 一致性相关系数 ρ_c 定量检测/生物标志物一致性验证 (Lin 1989/1992)"
+				}, {
+					value: "mrmc_obuchowski_roc",
+					labelEn: "Multi-Reader Multi-Case (MRMC) Diagnostic Imaging / Radiology AI ROC (Obuchowski 2000 / Hillis 2007)",
+					labelZh: "多阅片者多病例 (MRMC) 医学影像 / AI 辅助阅片 ROC AUC 验证 (Obuchowski 2000)"
+				}]
+			},
+			{
+				key: "power",
+				labelEn: "Target Statistical Power (1 - β)",
+				labelZh: "目标统计把握度 (1 - β)",
+				hintEn: "0.80 or 0.90",
+				hintZh: "常用 0.80 或 0.90",
+				type: "number",
+				defaultValue: .8,
+				min: .4,
+				max: .999,
+				step: .05,
+				allowGrid: true,
+				hideWhenTarget: "power"
+			},
+			{
+				key: "alpha",
+				labelEn: "Significance Level (α)",
+				labelZh: "检验水准 (α)",
+				hintEn: "One-sided α = 0.025/0.05 for CCC > ρ_c0; two-sided α = 0.05 for MRMC ΔAUC ≠ 0",
+				hintZh: "CCC 达标单侧检验常取 0.025 或 0.05；MRMC 两组模态差异双侧检验常取 0.05",
+				type: "number",
+				defaultValue: .05,
+				min: .001,
+				max: .25,
+				step: .005,
+				allowGrid: true
+			},
+			{
+				key: "nullBenchmark0",
+				labelEn: "Minimum Acceptable CCC (ρ_c0) or Reference Modality AUC (AUC₀)",
+				labelZh: "最低可接受 CCC 下界 (ρ_c0) 或对照阅片模态基准 AUC₀",
+				hintEn: "CCC benchmark (e.g. 0.85 or 0.90) in CCC mode; unassisted reader AUC₀ (e.g. 0.78) in MRMC mode",
+				hintZh: "CCC 模式为最低合格一致性标准（如 0.85 或 0.90）；MRMC 模式为无 AI 常规阅片平均 AUC₀（如 0.78）",
+				type: "number",
+				defaultValue: .85,
+				min: .4,
+				max: .99,
+				step: .02,
+				allowGrid: true
+			},
+			{
+				key: "expectedMetric1",
+				labelEn: "Expected True CCC (ρ_c1 > ρ_c0) or AI-Assisted Modality AUC (AUC₁)",
+				labelZh: "预期真实 CCC (ρ_c1) 或新模态/AI 辅助阅片预期 AUC₁",
+				hintEn: "Expected CCC (e.g. 0.92 or 0.95) in CCC mode; expected Test/AI AUC₁ (e.g. 0.85) in MRMC mode",
+				hintZh: "CCC 模式为预期真实一致性系数（如 0.92）；MRMC 模式为新模态/AI 辅助阅片预期 AUC₁（如 0.85）",
+				type: "number",
+				defaultValue: .92,
+				min: .45,
+				max: .999,
+				step: .01,
+				allowGrid: true,
+				hideWhenTarget: "effect_size"
+			},
+			{
+				key: "locationShiftU",
+				labelEn: "Standardized Location Shift u = (μ₁ - μ₂) / √(σ₁σ₂)",
+				labelZh: "两检测方法标准化均值系统偏移 u = (μ₁ - μ₂) / √(σ₁σ₂)",
+				hintEn: "0 = zero systematic mean bias; 0.10–0.25 = minor assay calibration offset",
+				hintZh: "0 表示无均值偏移；0.10~0.25 表示两平台间存在轻微系统截距偏移",
+				type: "number",
+				defaultValue: .1,
+				min: 0,
+				max: 1.5,
+				step: .05,
+				visibleWhen: (v) => String(v.studyModality ?? "lin_ccc_assay") === "lin_ccc_assay"
+			},
+			{
+				key: "scaleShiftV",
+				labelEn: "Scale Ratio v = σ₁ / σ₂",
+				labelZh: "两检测方法标准差尺度比值 v = σ₁ / σ₂",
+				hintEn: "1.0 = identical precision/dynamic range; e.g. 1.05 or 1.10",
+				hintZh: "1.0 表示两平台测量尺度完全一致（如 1.05 表示 5% 尺度拉伸）",
+				type: "number",
+				defaultValue: 1.05,
+				min: .5,
+				max: 2,
+				step: .05,
+				visibleWhen: (v) => String(v.studyModality ?? "lin_ccc_assay") === "lin_ccc_assay"
+			},
+			{
+				key: "numReadersJ",
+				labelEn: "Number of Readers / Radiologists in MRMC Study (J)",
+				labelZh: "MRMC 研究参与阅片医师人数 (J)",
+				hintEn: "FDA MRMC pivotal reader studies typically use J = 8 to 16 independent readers (supports grid \"6, 10, 16\")",
+				hintZh: "多阅片者确证性研究常配置 8~16 名独立阅片医师（支持网格输入如 6, 10, 16 对比阅片人数影响）",
+				type: "number",
+				defaultValue: 10,
+				min: 3,
+				max: 60,
+				step: 1,
+				allowGrid: true,
+				visibleWhen: (v) => String(v.studyModality ?? "lin_ccc_assay") === "mrmc_obuchowski_roc"
+			},
+			{
+				key: "ctrlToCaseRatioK",
+				labelEn: "Non-Diseased to Diseased Case Ratio (k = n_neg / n_pos)",
+				labelZh: "阴性对照与阳性病例样本配比 (k = n_neg / n_pos)",
+				hintEn: "1.0 for 1:1 enriched MRMC reader set, or 2.0 for 2:1 negative:positive cases",
+				hintZh: "富集阅片集常用 1.0（1:1 阴阳配比）或 2.0（2:1 阴阳配比）",
+				type: "number",
+				defaultValue: 1,
+				min: .25,
+				max: 10,
+				step: .25,
+				visibleWhen: (v) => String(v.studyModality ?? "lin_ccc_assay") === "mrmc_obuchowski_roc"
+			},
+			{
+				key: "readerModalityVar",
+				labelEn: "Reader × Modality Interaction Variance (σ²_τR)",
+				labelZh: "阅片者 × 诊断模态交互作用方差 (σ²_τR)",
+				hintEn: "Obuchowski (2000) AJR Table 1 benchmarks: 0.0001 (small), 0.0003 (moderate), 0.0008 (large reader heterogeneity)",
+				hintZh: "Obuchowski (2000) 标准经验值：0.0001（小变异）、0.0003（中等阅片差异）、0.0008（大差异）",
+				type: "number",
+				defaultValue: 2e-4,
+				min: 0,
+				max: .01,
+				step: 1e-4,
+				visibleWhen: (v) => String(v.studyModality ?? "lin_ccc_assay") === "mrmc_obuchowski_roc"
+			},
+			{
+				key: "corrR1SameReader",
+				labelEn: "Within-Reader Cross-Modality Case Correlation (r₁)",
+				labelZh: "同一阅片者不同模态间病例相关性 (r₁)",
+				hintEn: "Obuchowski paired-case benchmark r₁ ≈ 0.47 (paired reading reduces case variance by 1 - r₁)",
+				hintZh: "Obuchowski 经典经验值 r₁ ≈ 0.47（配对阅片可消除 47% 的病例抽样方差）",
+				type: "number",
+				defaultValue: .47,
+				min: 0,
+				max: .9,
+				step: .02,
+				visibleWhen: (v) => String(v.studyModality ?? "lin_ccc_assay") === "mrmc_obuchowski_roc"
+			},
+			{
+				key: "corrR2DiffReaderSameMod",
+				labelEn: "Between-Reader Same-Modality Correlation (r₂) minus Cross-Modality (r₃)",
+				labelZh: "不同阅片者同模态与跨模态相关性差值 (r₂ - r₃)",
+				hintEn: "Obuchowski benchmark: r₂ ≈ 0.38, r₃ ≈ 0.35 → r₂ - r₃ ≈ 0.03 (typically 0.00 to 0.08)",
+				hintZh: "Obuchowski 经验值：r₂ ≈ 0.38, r₃ ≈ 0.35 → 差值 r₂ - r₃ ≈ 0.03（通常 0.00 ~ 0.08）",
+				type: "number",
+				defaultValue: .03,
+				min: 0,
+				max: .3,
+				step: .01,
+				visibleWhen: (v) => String(v.studyModality ?? "lin_ccc_assay") === "mrmc_obuchowski_roc"
+			},
+			{
+				key: "n1",
+				labelEn: "Paired Specimens (Lin CCC n) or Diseased Positive Cases (MRMC n_pos)",
+				labelZh: "配对检测样本数（Lin CCC）或阳性患病病例数（MRMC n_pos）",
+				hintEn: "Paired specimens n in CCC mode, or diseased cases n_pos in MRMC mode",
+				hintZh: "CCC 模式下为配对样本数 n；MRMC 模式下为阳性病例数 n_pos（总阅片病例 N = n_pos + n_neg）",
+				type: "number",
+				defaultValue: 65,
+				min: 8,
+				max: 5e4,
+				step: 5,
+				allowGrid: true,
+				hideWhenTarget: "sample_size"
+			},
+			{
+				key: "dropoutRate",
+				labelEn: "Unreadable Scan / Failed Assay Attrition Rate",
+				labelZh: "图像伪影不可读或检测失败剔除率",
+				hintEn: "0 to 0.40",
+				hintZh: "0 ~ 0.40",
+				type: "number",
+				defaultValue: 0,
+				min: 0,
+				max: .5,
+				step: .05
+			}
+		],
+		evaluatePower: (n1Input, params) => {
+			const modality = String(params.studyModality ?? "lin_ccc_assay");
+			const alpha = Math.min(.4, Math.max(1e-8, Number(params.alpha ?? .05)));
+			const metric0 = Math.min(.99, Math.max(.3, Number(params.nullBenchmark0 ?? .85)));
+			const metric1 = Math.min(.999, Math.max(metric0 + .002, Number(params.expectedMetric1 ?? .92)));
+			if (modality === "lin_ccc_assay") {
+				const n = Math.max(8, Math.round(n1Input));
+				const u = Math.max(0, Number(params.locationShiftU ?? .1));
+				const v = Math.max(.2, Number(params.scaleShiftV ?? 1.05));
+				const cb = Math.min(1, 2 / (v + 1 / v + u * u));
+				const linZVar = (rhoC) => {
+					const clampedRho = Math.min(cb * .9995, Math.max(.05, rhoC));
+					const r = Math.min(.9998, clampedRho / cb);
+					const oneMinusRho2 = Math.max(1e-9, 1 - clampedRho * clampedRho);
+					const term1 = (1 - r * r) * clampedRho * clampedRho / (oneMinusRho2 * r * r);
+					const term2 = 2 * Math.pow(clampedRho, 3) * (1 - clampedRho) * u * u / (r * oneMinusRho2 * oneMinusRho2);
+					const term3 = Math.pow(clampedRho, 4) * Math.pow(u, 4) / (2 * r * r * oneMinusRho2 * oneMinusRho2);
+					return Math.max(1e-8, (term1 + term2 - term3) / Math.max(2, n - 2));
+				};
+				const rho1Feasible = Math.min(cb * .999, metric1);
+				const rho0Feasible = Math.min(rho1Feasible - .001, metric0);
+				const z0 = .5 * Math.log((1 + rho0Feasible) / (1 - rho0Feasible));
+				const z1 = .5 * Math.log((1 + rho1Feasible) / (1 - rho1Feasible));
+				const sd0 = Math.sqrt(linZVar(rho0Feasible));
+				const sd1 = Math.sqrt(linZVar(rho1Feasible));
+				const zCrit = normalQuantile(1 - alpha);
+				return {
+					power: Math.min(1, Math.max(0, normalCdf((z1 - z0 - zCrit * sd0) / sd1))),
+					n1: n,
+					totalN: n,
+					effectSize: Number(rho1Feasible.toFixed(4)),
+					effectLabelEn: "Lin's CCC ρ_c1",
+					effectLabelZh: "预期 CCC ρ_c1",
+					extraMetrics: {
+						biasCorrectionCb: Number(cb.toFixed(4)),
+						impliedPearsonR: Number(Math.min(.9999, rho1Feasible / cb).toFixed(4)),
+						nullBenchmarkCcc: Number(rho0Feasible.toFixed(4))
+					}
+				};
+			}
+			const nPos = Math.max(8, Math.round(n1Input));
+			const ratioK = Math.max(.2, Number(params.ctrlToCaseRatioK ?? 1));
+			const nNeg = Math.max(8, Math.ceil(nPos * ratioK));
+			const totalCases = nPos + nNeg;
+			const J = Math.max(3, Math.round(Number(params.numReadersJ ?? 10)));
+			const varTr = Math.max(0, Number(params.readerModalityVar ?? 2e-4));
+			const r1 = Math.min(.92, Math.max(0, Number(params.corrR1SameReader ?? .47)));
+			const r2MinusR3 = Math.min(.4, Math.max(0, Number(params.corrR2DiffReaderSameMod ?? .03)));
+			const avgAuc = .5 * (metric0 + metric1);
+			const deltaAuc = Math.abs(metric1 - metric0);
+			const q1 = avgAuc / (2 - avgAuc);
+			const q2 = 2 * avgAuc * avgAuc / (1 + avgAuc);
+			const varCase = (avgAuc * (1 - avgAuc) + (nPos - 1) * (q1 - avgAuc * avgAuc) + (nNeg - 1) * (q2 - avgAuc * avgAuc)) / (nPos * nNeg);
+			const msNumFactor = varTr + varCase * (1 - r1 + (J - 1) * r2MinusR3);
+			const msTrDenom = Math.max(1e-10, varTr + varCase * Math.max(.01, 1 - r1 - r2MinusR3));
+			const varDiffMrmc = 2 / J * msNumFactor;
+			const df2Hillis = Math.max(2, (J - 1) * Math.pow(msNumFactor / msTrDenom, 2));
+			const lambdaF = deltaAuc * deltaAuc / Math.max(1e-12, varDiffMrmc);
+			const fCrit = fDistQuantile(1 - alpha, 1, df2Hillis);
+			const pwr = Math.min(1, Math.max(0, 1 - nonCentralFCdf(fCrit, 1, df2Hillis, lambdaF)));
+			let maxPowerAtFixedJ = 1;
+			if (varTr > 1e-10) {
+				const lamCeil = J * deltaAuc * deltaAuc / (2 * varTr);
+				maxPowerAtFixedJ = 1 - nonCentralFCdf(fDistQuantile(1 - alpha, 1, J - 1), 1, J - 1, lamCeil);
+			}
+			return {
+				power: pwr,
+				n1: nPos,
+				n2: nNeg,
+				totalN: totalCases,
+				effectSize: Number(deltaAuc.toFixed(4)),
+				effectLabelEn: "MRMC ΔAUC",
+				effectLabelZh: "多阅片者 ΔAUC",
+				extraMetrics: {
+					readersJ: J,
+					totalReaderCaseReads: J * totalCases * 2,
+					hillisDenominatorDf: Number(df2Hillis.toFixed(2)),
+					maxPowerInfiniteCasesAtJ: Number(maxPowerAtFixedJ.toFixed(4))
+				}
+			};
+		},
+		generateReport: (row, lang) => {
+			const p = row.params;
+			const m = row.extraMetrics ?? {};
+			const isCcc = String(p.studyModality ?? "lin_ccc_assay") === "lin_ccc_assay";
+			if (lang === "zh") return isCcc ? `依据 Lin 一致性相关系数（Concordance Correlation Coefficient, CCC）精确 Fisher-Z 方差模型（Lin 1989, 1992, Biometrics），在系统均值偏移 u = ${p.locationShiftU}、尺度比 v = ${p.scaleShiftV}（准确度偏差校正因子 C_b = ${m.biasCorrectionCb}）条件下，以单侧 α = ${row.alpha} 检验一致性系数优于最低合格标准 H₀: ρ_c ≤ ${m.nullBenchmarkCcc}（预期真实 ρ_c1 = ${row.effectSize}，隐含 Pearson r = ${m.impliedPearsonR}），共需配对检测样本 N = ${row.totalN} 例，统计把握度达 ${(row.achievedPower * 100).toFixed(2)}%。` : `依据多阅片者多病例（MRMC）Obuchowski-Rockette-Hillis 混合效应方差分析 ROC 设计模型（Obuchowski 2000 AJR; Hillis 2007 Stat Med），组织 J = ${m.readersJ} 名独立阅片医师对同一阅片集进行双模态交叉判读（阅片者×模态交互方差 σ²_τR = ${p.readerModalityVar}，同一医师模态间相关性 r₁ = ${p.corrR1SameReader}，Hillis 自由度 df₂ = ${m.hillisDenominatorDf}），在双侧 α = ${row.alpha} 下检出 AUC 从 ${p.nullBenchmark0} 提升至 ${p.expectedMetric1}（ΔAUC = ${row.effectSize}），需阳性患病病例 n₁ = ${row.n1} 例、阴性对照病例 n₂ = ${row.n2} 例（总病例 N = ${row.totalN} 例，总计 ${m.totalReaderCaseReads} 人次阅片；固定 ${m.readersJ} 名阅片者理论最大把握度上限为 ${(Number(m.maxPowerInfiniteCasesAtJ) * 100).toFixed(1)}%），可达把握度 ${(row.achievedPower * 100).toFixed(2)}%。`;
+			return isCcc ? `Using Lin's (1989, 1992, Biometrics) exact Fisher-Z variance formulation for the Concordance Correlation Coefficient (CCC) with location shift u = ${p.locationShiftU} and scale ratio v = ${p.scaleShiftV} (bias correction factor C_b = ${m.biasCorrectionCb}), testing H₀: ρ_c ≤ ${m.nullBenchmarkCcc} against expected ρ_c1 = ${row.effectSize} (implied Pearson r = ${m.impliedPearsonR}) at one-sided α = ${row.alpha} requires N = ${row.totalN} paired specimens, achieving ${(row.achievedPower * 100).toFixed(2)}% power.` : `Following the Obuchowski-Rockette-Hillis Multi-Reader Multi-Case (MRMC) mixed-effects ROC framework (Obuchowski 2000 AJR; Hillis 2007 Stat Med) with J = ${m.readersJ} readers reading both modalities (reader×modality interaction variance σ²_τR = ${p.readerModalityVar}, within-reader correlation r₁ = ${p.corrR1SameReader}, Hillis df₂ = ${m.hillisDenominatorDf}), detecting an AUC improvement from ${p.nullBenchmark0} to ${p.expectedMetric1} (ΔAUC = ${row.effectSize}) at two-sided α = ${row.alpha} requires n₁ = ${row.n1} diseased cases and n₂ = ${row.n2} non-diseased controls (Total N = ${row.totalN} cases, ${m.totalReaderCaseReads} total reads; infinite-case power ceiling at J = ${m.readersJ} is ${(Number(m.maxPowerInfiniteCasesAtJ) * 100).toFixed(1)}%), achieving ${(row.achievedPower * 100).toFixed(2)}% power.`;
+		},
+		generateRCode: (row) => {
+			const p = row.params;
+			const m = row.extraMetrics ?? {};
+			if (String(p.studyModality ?? "lin_ccc_assay") === "lin_ccc_assay") return `# R Verification: Lin's Concordance Correlation Coefficient Sample Size (Lin 1989, 1992)
+n <- ${row.totalN}; rho0 <- ${m.nullBenchmarkCcc}; rho1 <- ${row.effectSize}
+u <- ${p.locationShiftU}; cb <- ${m.biasCorrectionCb}
+lin_var <- function(rc) {
+  r <- min(0.9998, rc / cb)
+  ((1 - r^2)*rc^2/((1 - rc^2)*r^2) + 2*rc^3*(1 - rc)*u^2/(r*(1 - rc^2)^2) - rc^4*u^4/(2*r^2*(1 - rc^2)^2)) / (n - 2)
+}
+z0 <- atanh(rho0); z1 <- atanh(rho1)
+pwr <- pnorm((z1 - z0 - qnorm(1 - ${row.alpha}) * sqrt(lin_var(rho0))) / sqrt(lin_var(rho1)))
+cat(sprintf("Lin CCC Power (n=%d, rho0=%.3f vs rho1=%.3f): %.5f\\n", n, rho0, rho1, pwr))`;
+			return `# R Verification: Obuchowski-Rockette-Hillis MRMC Diagnostic ROC Power (Obuchowski 2000; Hillis 2007)
+n_pos <- ${row.n1}; n_neg <- ${row.n2}; J <- ${m.readersJ}
+auc0 <- ${p.nullBenchmark0}; auc1 <- ${p.expectedMetric1}; A <- 0.5 * (auc0 + auc1); dA <- abs(auc1 - auc0)
+q1 <- A / (2 - A); q2 <- 2 * A^2 / (1 + A)
+var_c <- (A*(1 - A) + (n_pos - 1)*(q1 - A^2) + (n_neg - 1)*(q2 - A^2)) / (n_pos * n_neg)
+ms_num <- ${p.readerModalityVar} + var_c * (1 - ${p.corrR1SameReader} + (J - 1) * ${p.corrR2DiffReaderSameMod})
+var_diff <- (2 / J) * ms_num; df2 <- ${m.hillisDenominatorDf}
+f_crit <- qf(1 - ${row.alpha}, df1 = 1, df2 = df2)
+pwr <- 1 - pf(f_crit, df1 = 1, df2 = df2, ncp = dA^2 / var_diff)
+cat(sprintf("MRMC ROC Power (J=%d readers, %d+%d cases): %.5f\\n", J, n_pos, n_neg, pwr))`;
+		},
+		generatePythonCode: (row) => {
+			const p = row.params;
+			const m = row.extraMetrics ?? {};
+			const isCcc = String(p.studyModality ?? "lin_ccc_assay") === "lin_ccc_assay";
+			return `# Python (SciPy) Verification: ${isCcc ? "Lin's CCC" : "Obuchowski-Rockette MRMC ROC"} Power
+import numpy as np
+from scipy.stats import norm, f, ncf
+
+${isCcc ? `n, rho0, rho1, u, cb = ${row.totalN}, ${m.nullBenchmarkCcc}, ${row.effectSize}, ${p.locationShiftU}, ${m.biasCorrectionCb}
+def lin_var(rc):
+    r = min(0.9998, rc / cb)
+    return ((1 - r**2)*rc**2/((1 - rc**2)*r**2) + 2*rc**3*(1 - rc)*u**2/(r*(1 - rc**2)**2) - rc**4*u**4/(2*r**2*(1 - rc**2)**2)) / (n - 2)
+pwr = norm.cdf((np.arctanh(rho1) - np.arctanh(rho0) - norm.ppf(1 - ${row.alpha}) * np.sqrt(lin_var(rho0))) / np.sqrt(lin_var(rho1)))` : `n_pos, n_neg, J = ${row.n1}, ${row.n2}, ${m.readersJ}
+A = 0.5 * (${p.nullBenchmark0} + ${p.expectedMetric1})
+dA = abs(${p.expectedMetric1} - ${p.nullBenchmark0})
+q1, q2 = A / (2 - A), 2 * A**2 / (1 + A)
+var_c = (A*(1 - A) + (n_pos - 1)*(q1 - A**2) + (n_neg - 1)*(q2 - A**2)) / (n_pos * n_neg)
+var_diff = (2.0 / J) * (${p.readerModalityVar} + var_c * (1 - ${p.corrR1SameReader} + (J - 1) * ${p.corrR2DiffReaderSameMod}))
+df2 = ${m.hillisDenominatorDf}
+pwr = 1.0 - ncf.cdf(f.ppf(1.0 - ${row.alpha}, 1, df2), 1, df2, dA**2 / var_diff)`}
+print(f"Achieved Power: {pwr:.5f}")`;
+		},
+		references: [
+			{
+				authors: "Lin LI-K",
+				year: 1989,
+				title: "A concordance correlation coefficient to evaluate reproducibility",
+				journal: "Biometrics 45(1):255-268"
+			},
+			{
+				authors: "Obuchowski NA",
+				year: 2e3,
+				title: "Sample size tables for receiver operating characteristic studies",
+				journal: "American Journal of Roentgenology 175(3):603-608"
+			},
+			{
+				authors: "Hillis SL",
+				year: 2007,
+				title: "A comparison of denominator degrees of freedom methods for multiple observer ROC analysis",
+				journal: "Statistics in Medicine 26(3):596-619"
+			}
+		]
 	}
 ];
 // src/engine/procedures/omicsGeneticsProcedures.ts
@@ -13150,6 +18260,7 @@ print("Total Runs N:", ${row.totalN}, "| DOE Power:", round(float(ncf.sf(fc, 1, 
 // src/catalog/procedureCatalog.ts
 var ALL_PROCEDURES = [
 	...OMICS_GENETICS_PROCEDURES,
+	...ADVANCED_OMICS_PROCEDURES,
 	...MEANS_PROCEDURES,
 	...PROPORTIONS_PROCEDURES,
 	...SURVIVAL_RATES_PROCEDURES,
@@ -13158,7 +18269,8 @@ var ALL_PROCEDURES = [
 	...SPECIALIZED_PROCEDURES,
 	...WAVE2_PROCEDURES,
 	...WAVE3_PROCEDURES,
-	...WAVE4_PROCEDURES
+	...WAVE4_PROCEDURES,
+	...MODERN_TRIALS_CAUSAL_PROCEDURES
 ];
 var PROCEDURE_MAP = Object.fromEntries(ALL_PROCEDURES.map((p) => [p.id, p]));
 /**
@@ -13172,10 +18284,10 @@ var METHOD_DOMAINS = [
 		order: 1,
 		nameEn: "Multi-Omics & Statistical Genetics",
 		nameZh: "多组学与统计遗传学设计",
-		groupEn: "RNA-Seq, scRNA-Seq, GWAS, WES/SKAT, MR & Microbiome",
-		groupZh: "转录组、单细胞、GWAS、罕见变异、MR 与微生物组",
-		descriptionEn: "Negative Binomial bulk RNA-seq (RNASeqPower & BH-FDR), multi-donor scRNA-seq pseudobulk & budget optimization (scPower), microarray/proteomics BH-FDR (Jung 2005), GWAS Cochran-Armitage trend & QTL (GPC), WES/WGS rare-variant Burden & SKAT, Mendelian Randomization (mRnd/Burgess), and microbiome/spatial PERMANOVA & Dirichlet-Multinomial.",
-		descriptionZh: "Bulk RNA-Seq 负二项计数差异表达（RNASeqPower & BH-FDR）、多供体单细胞转录组 Pseudobulk 与预算优化（scPower）、高维组学 FDR（Jung 2005）、GWAS 趋势检验与 eQTL、外显子罕见变异 Burden & SKAT、孟德尔随机化（mRnd/Burgess）及微生物组/空间组学 PERMANOVA 与 Dirichlet-Multinomial。"
+		groupEn: "RNA-Seq, scRNA, Spatial, Proteomics, EWAS, GWAS/SKAT, GREML/PRS, CRISPR & Microbiome",
+		groupZh: "转录组、单细胞/空间、蛋白代谢组、EWAS、GWAS/SKAT、遗传度/PRS、CRISPR 与微生物组",
+		descriptionEn: "Negative Binomial bulk RNA-seq (RNASeqPower & BH-FDR), multi-donor scRNA-seq pseudobulk (scPower), spatial FOV & SCOPIT rare-cell discovery, MSstats DIA/TMT proteomics & metabolomics, EPICv2/450K EWAS methylation, GWAS LD trend & QTL (GPC), WES/WGS Burden & SKAT, GCTA-GREML SNP-heritability & PRS (AVENGEME), Mendelian Randomization (mRnd/Burgess), MAGeCK/Perturb-seq CRISPR screens, and microbiome PERMANOVA & Dirichlet-Multinomial.",
+		descriptionZh: "Bulk RNA-Seq 负二项（RNASeqPower & BH-FDR）、多供体 scRNA-Seq Pseudobulk（scPower）、空间组学 FOV 与 SCOPIT 稀有细胞捕获、MSstats 定量蛋白代谢组、EPICv2/450K 甲基化 EWAS、GWAS 趋势与 QTL、罕见变异 Burden & SKAT、GCTA-GREML 遗传度与 PRS、孟德尔随机化、CRISPR/Perturb-seq 功能筛选及微生物组 PERMANOVA 与 Dirichlet-Multinomial。"
 	},
 	{
 		id: "domain-continuous",
@@ -13192,20 +18304,20 @@ var METHOD_DOMAINS = [
 		order: 3,
 		nameEn: "Proportions & Categorical Contingency",
 		nameZh: "比例与分类列联表",
-		groupEn: "Binary & Categorical Outcomes",
-		groupZh: "二分类与多分类结局",
-		descriptionEn: "Exact binomial and normal Z single-proportion tests, McNemar paired binary, two independent proportions (Farrington-Manning, Pooled/Unpooled Z, Yates), chi-square contingency, and stratified CMH.",
-		descriptionZh: "单组率精确二项与正态检验、配对 McNemar、两独立比例（Farrington-Manning 似然得分法等）、多组卡方与分层 CMH 检验。"
+		groupEn: "Binary, Matched & Ordinal Outcomes",
+		groupZh: "二分类、匹配病例对照与有序分类结局",
+		descriptionEn: "Exact binomial and normal Z single-proportion tests, McNemar paired binary, two independent proportions (Farrington-Manning, Pooled/Unpooled Z, Yates), chi-square contingency, stratified CMH, Whitehead proportional-odds ordinal scales (mRS), and Dupont 1:M matched case-control studies.",
+		descriptionZh: "单组率精确二项与正态检验、配对 McNemar、两独立比例（Farrington-Manning 似然得分法等）、多组卡方、分层 CMH、Whitehead 有序多分类比例优势比（卒中 mRS 量表）及 Dupont 1:M 匹配病例对照研究。"
 	},
 	{
 		id: "domain-survival-rates",
 		order: 4,
 		nameEn: "Survival, Event Rates & Hierarchical Composites",
 		nameZh: "生存时间、事件率与复合终点",
-		groupEn: "Time-to-Event, Counts & Composites",
-		groupZh: "时间-事件、计数率与多重终点",
-		descriptionEn: "Logrank/Cox survival with accrual and follow-up, Poisson incidence and vaccine efficacy, overdispersed negative binomial rates, win-ratio prioritized composites, and co-primary endpoints.",
-		descriptionZh: "入组随访 Logrank/Cox 生存模型、泊松发生率与疫苗保护率、负二项复发计数、分层 Win-Ratio 胜率比及共同主要终点。"
+		groupEn: "PH/Non-PH Survival, Competing Risks, Cure & Counts",
+		groupZh: "比例/非比例风险生存、竞争风险、治愈模型与复合终点",
+		descriptionEn: "Logrank/Cox survival, Restricted Mean Survival Time (ΔRMST) under delayed immuno-oncology separation, PH mixture cure-rate models (NPHMC), Fine-Gray competing risks (sHR), Poisson & negative binomial event rates, win-ratio prioritized composites, and co-primary endpoints.",
+		descriptionZh: "Logrank/Cox 生存、免疫延迟起效限制性平均生存时间（ΔRMST）、长期治愈混合生存模型（NPHMC）、Fine-Gray 竞争风险（sHR）、泊松发生率与疫苗效力、负二项复发计数、Win-Ratio 胜率比及共同主要终点。"
 	},
 	{
 		id: "domain-crossover-pk",
@@ -13222,40 +18334,40 @@ var METHOD_DOMAINS = [
 		order: 6,
 		nameEn: "Sequential, Adaptive, Bayesian & MRCT",
 		nameZh: "序贯、适应性、贝叶斯与多中心桥接",
-		groupEn: "Interim, Platform & Bayesian Trials",
-		groupZh: "期中监控、平台试验与贝叶斯决策",
-		descriptionEn: "Lan-DeMets group-sequential boundaries, conditional power & SSR, MAMS platform trials, Bayesian assurance, conjugate posterior / Phase I CRM dose-finding, and MRCT regional consistency.",
-		descriptionZh: "Lan-DeMets 成组序贯边界、条件把握度与样本量重估、MAMS 多臂多阶段平台设计、贝叶斯 Assurance、CRM 剂量探索及国际多中心区域一致性。"
+		groupEn: "Two-Stage Phase II, Interim, Platform & Bayesian Trials",
+		groupZh: "Simon 两阶段、期中监控、平台试验与贝叶斯决策",
+		descriptionEn: "Simon's two-stage Phase II exact Optimal/Minimax/Admissible designs, Lan-DeMets group-sequential boundaries, conditional power & SSR, MAMS platform trials, Bayesian assurance, conjugate posterior / Phase I CRM dose-finding, and MRCT regional consistency.",
+		descriptionZh: "Simon 两阶段 II 期精确 Optimal/Minimax 设计、Lan-DeMets 成组序贯边界、条件把握度与样本量重估、MAMS 多臂多阶段平台设计、贝叶斯 Assurance、CRM 剂量探索及国际多中心区域一致性。"
 	},
 	{
 		id: "domain-clustered-longitudinal",
 		order: 7,
 		nameEn: "Cluster-Randomized, Longitudinal & N-of-1",
 		nameZh: "整群随机、纵向混合模型与单病例设计",
-		groupEn: "Correlated & Multi-Level Designs",
-		groupZh: "多水平整群与重复测量纵向设计",
-		descriptionEn: "Parallel and Hussey-Hughes stepped-wedge cluster-randomized trials, longitudinal repeated-measures mixed models / GEE, and AR(1) single-case (AB)^K designs.",
-		descriptionZh: "平行与阶梯楔形整群随机试验、纵向重复测量混合效应模型（MMRM/GEE）及自相关单病例 (AB)^K 交替设计。"
+		groupEn: "Correlated, Dynamic SMART/MRT & Multi-Level Designs",
+		groupZh: "整群、纵向重复测量、动态 SMART 与数字微随机设计",
+		descriptionEn: "Parallel and Hussey-Hughes stepped-wedge cluster-randomized trials, longitudinal repeated-measures mixed models / GEE, two-stage SMART dynamic treatment regimes, mHealth Micro-Randomized Trials (MRT), and AR(1) single-case (AB)^K designs.",
+		descriptionZh: "平行与阶梯楔形整群随机试验、纵向重复测量混合效应模型（MMRM/GEE）、两阶段 SMART 动态治疗策略、数字医疗微随机试验（MRT）及自相关单病例 (AB)^K 交替设计。"
 	},
 	{
 		id: "domain-regression-mediation",
 		order: 8,
 		nameEn: "Regression, Generalized Models & Mediation",
-		nameZh: "回归模型、两部分模型与中介路径",
-		groupEn: "Multivariable & Structural Models",
-		groupZh: "多变量回归与路径模型",
-		descriptionEn: "Multiple linear regression, multivariable logistic and Cox proportional-hazards regression, mediation indirect effects (a·b), and zero-inflated two-part semicontinuous models.",
-		descriptionZh: "多重线性回归、多因素 Logistic 与 Cox 比例风险回归、中介间接效应（a·b）及零膨胀两部分半连续模型。"
+		nameZh: "回归模型、临床预测模型与因果加权",
+		groupEn: "Multivariable, TRIPOD+AI Prediction & Causal PS Models",
+		groupZh: "多变量回归、Riley 临床预测模型、因果倾向加权与中介路径",
+		descriptionEn: "Multiple linear, logistic, and Cox regression, Riley TRIPOD+AI clinical prediction model development & external validation (pmsampsize/pmvalsampsize), observational propensity-score IPTW & Overlap weighting (Target Trial Emulation), mediation indirect effects (a·b), and two-part semicontinuous models.",
+		descriptionZh: "多重线性/Logistic/Cox 回归、Riley 临床预测与 AI 模型开发及外部验证（pmsampsize/pmvalsampsize）、观察性倾向评分 IPTW/重叠加权因果推断、中介间接效应（a·b）及零膨胀两部分模型。"
 	},
 	{
 		id: "domain-diagnostic-agreement",
 		order: 9,
 		nameEn: "Diagnostic Accuracy, ROC & Agreement",
-		nameZh: "诊断准确性、ROC 与一致性评价",
-		groupEn: "Biomarker Diagnostics & Reliability",
-		groupZh: "生物标志物诊断效能与测量信度",
-		descriptionEn: "Hanley-McNeil ROC AUC, prevalence-adjusted joint sensitivity & specificity, Bland-Altman limits of agreement, Pearson correlation, ICC, Cohen's kappa, and Cronbach's alpha.",
-		descriptionZh: "ROC 曲线下面积 AUC、纳入患病率的灵敏度与特异度、Bland-Altman 一致性界限、相关系数、组内相关 ICC、Kappa 与量表 Cronbach's α。"
+		nameZh: "诊断准确性、多阅片者 ROC 与一致性评价",
+		groupEn: "Biomarker Diagnostics, MRMC Imaging & Reliability",
+		groupZh: "生物标志物诊断、多阅片者影像 MRMC 与测量信度",
+		descriptionEn: "Hanley-McNeil ROC AUC, Obuchowski-Rockette-Hillis Multi-Reader Multi-Case (MRMC) imaging ROC, prevalence-adjusted sensitivity & specificity, Lin's Concordance Correlation (CCC), Bland-Altman LoA, Pearson correlation, ICC, Cohen's kappa, and Cronbach's alpha.",
+		descriptionZh: "ROC 曲线下面积 AUC、多阅片者多病例（MRMC）影像诊断 ROC、灵敏度与特异度、Lin 一致性相关系数 CCC、Bland-Altman 界限、相关系数、组内相关 ICC、Kappa 与量表 Cronbach's α。"
 	},
 	{
 		id: "domain-precision-intervals",
@@ -13278,7 +18390,7 @@ var METHOD_DOMAINS = [
 		descriptionZh: "固定/随机效应 Meta 分析、蒙特卡洛正态性偏度-峰度检验把握度、过程能力指数 Cp/Cpk 及 2^(k-p) 全析因/部分析因实验设计。"
 	}
 ];
-/** Exact 1-to-1 partition mapping all 55 procedures into the 11 methodology domains */
+/** Exact 1-to-1 partition mapping all 70 procedures into the 11 methodology domains */
 var PROCEDURE_DOMAIN_MAP = {
 	"rnaseq-nb-de": "domain-omics-genetics",
 	"scrnaseq-pseudobulk-design": "domain-omics-genetics",
@@ -13287,6 +18399,11 @@ var PROCEDURE_DOMAIN_MAP = {
 	"mendelian-randomization-mrnd": "domain-omics-genetics",
 	"microbiome-permanova-dmm": "domain-omics-genetics",
 	"microarray-rnaseq-fdr": "domain-omics-genetics",
+	"msstats-proteomics-design": "domain-omics-genetics",
+	"spatial-scopit-fov-design": "domain-omics-genetics",
+	"ewas-methylation-power": "domain-omics-genetics",
+	"greml-prs-heritability": "domain-omics-genetics",
+	"crispr-pooled-screen-power": "domain-omics-genetics",
 	"one-sample-mean": "domain-continuous",
 	"paired-means": "domain-continuous",
 	"two-sample-means": "domain-continuous",
@@ -13297,11 +18414,16 @@ var PROCEDURE_DOMAIN_MAP = {
 	"two-proportions": "domain-proportions",
 	"chi-square-proportions": "domain-proportions",
 	"stratified-cmh-proportions": "domain-proportions",
+	"ordinal-proportional-odds": "domain-proportions",
+	"matched-case-control-dupont": "domain-proportions",
 	"logrank-survival": "domain-survival-rates",
 	"two-poisson-rates": "domain-survival-rates",
 	"negative-binomial-rates": "domain-survival-rates",
 	"win-ratio-composite": "domain-survival-rates",
 	"co-primary-multiple-endpoints": "domain-survival-rates",
+	"competing-risks-fine-gray": "domain-survival-rates",
+	"rmst-nonph-survival": "domain-survival-rates",
+	"mixture-cure-survival": "domain-survival-rates",
 	"crossover-2x2-be": "domain-crossover-pk",
 	"higher-order-crossover": "domain-crossover-pk",
 	"crossover-binary-proportions": "domain-crossover-pk",
@@ -13312,15 +18434,19 @@ var PROCEDURE_DOMAIN_MAP = {
 	"bayesian-assurance": "domain-adaptive-bayesian",
 	"bayesian-crm-and-posterior": "domain-adaptive-bayesian",
 	"bridging-study-iche5": "domain-adaptive-bayesian",
+	"simon-two-stage-phase2": "domain-adaptive-bayesian",
 	"cluster-randomized": "domain-clustered-longitudinal",
 	"stepped-wedge-crd": "domain-clustered-longitudinal",
 	"longitudinal-gee-mixed": "domain-clustered-longitudinal",
 	"single-case-abk-design": "domain-clustered-longitudinal",
+	"smart-mrt-adaptive-design": "domain-clustered-longitudinal",
 	"linear-regression": "domain-regression-mediation",
 	"logistic-regression": "domain-regression-mediation",
 	"cox-regression": "domain-regression-mediation",
 	"mediation-indirect-effect": "domain-regression-mediation",
 	"two-part-semicontinuous": "domain-regression-mediation",
+	"prediction-model-riley": "domain-regression-mediation",
+	"propensity-score-iptw-power": "domain-regression-mediation",
 	"roc-auc": "domain-diagnostic-agreement",
 	"diagnostic-sensitivity-specificity": "domain-diagnostic-agreement",
 	"bland-altman": "domain-diagnostic-agreement",
@@ -13328,6 +18454,7 @@ var PROCEDURE_DOMAIN_MAP = {
 	"icc-agreement": "domain-diagnostic-agreement",
 	"cohen-kappa-agreement": "domain-diagnostic-agreement",
 	"cronbach-alpha": "domain-diagnostic-agreement",
+	"ccc-and-mrmc-diagnostic": "domain-diagnostic-agreement",
 	"confidence-intervals-precision": "domain-precision-intervals",
 	"intervals-tolerance-exponential-pilot": "domain-precision-intervals",
 	"variance-and-rare-events": "domain-precision-intervals",
@@ -14988,6 +20115,1449 @@ function buildDesignPresets() {
 			centerPoints: fracP > 0 ? 4 : 0
 		}
 	});
+	for (const preset of [
+		{
+			titleEn: "Label-Free DIA Tissue Proteomics — MSstats Mixed-Effects BH-FDR = 5% (5,000 Proteins, FC = 1.5, σ_bio = 0.40)",
+			titleZh: "非标记 DIA 组织蛋白质组 — MSstats 混合效应 BH-FDR = 5%（5,000 蛋白, FC = 1.5, σ_bio = 0.40）",
+			params: {
+				assayPlatform: "label_free_dia",
+				fdrMode: "proteome_bh_fdr",
+				foldChange: 1.5,
+				sdBioLog2: .4,
+				sdTechLog2: .15,
+				sdPeptideLog2: .25,
+				peptidesPerProtein: 5,
+				missingnessRate: .15,
+				totalProteins: 5e3,
+				daProteins: 150,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "Clinical Plasma / Serum DIA Proteomics — High Biological Variance (1,200 Proteins, FC = 1.75, σ_bio = 0.65)",
+			titleZh: "临床血浆/血清非标 DIA 蛋白质组 — 高个体变异队列（1,200 蛋白, FC = 1.75, σ_bio = 0.65）",
+			params: {
+				assayPlatform: "label_free_dia",
+				fdrMode: "proteome_bh_fdr",
+				foldChange: 1.75,
+				sdBioLog2: .65,
+				sdTechLog2: .18,
+				sdPeptideLog2: .3,
+				peptidesPerProtein: 4,
+				missingnessRate: .2,
+				totalProteins: 1200,
+				daProteins: 60,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "Untargeted LC-MS Metabolomics / Lipidomics Cohort (1,500 Features, F = 1 Peak, FC = 1.6, BH-FDR = 5%)",
+			titleZh: "非靶向液质代谢组 / 脂质组队列（1,500 代谢特征, 单峰定量 F = 1, FC = 1.6, BH-FDR = 5%）",
+			params: {
+				assayPlatform: "label_free_dia",
+				fdrMode: "proteome_bh_fdr",
+				foldChange: 1.6,
+				sdBioLog2: .5,
+				sdTechLog2: .15,
+				sdPeptideLog2: .15,
+				peptidesPerProtein: 1,
+				missingnessRate: .1,
+				totalProteins: 1500,
+				daProteins: 75,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "TMTpro 16-Plex Multiplexed Proteomics with 2 Bridge Channels (7,000 Proteins, FC = 1.4, MSstatsTMT)",
+			titleZh: "TMTpro 16 通道同位素标记蛋白组（含 2 桥接内标通道, 7,000 蛋白, FC = 1.4, MSstatsTMT）",
+			params: {
+				assayPlatform: "tmt_multiplex",
+				fdrMode: "proteome_bh_fdr",
+				tmtChannelsPerPlex: 16,
+				tmtBridgeChannels: 2,
+				foldChange: 1.4,
+				sdBioLog2: .3,
+				sdTechLog2: .12,
+				sdPeptideLog2: .22,
+				peptidesPerProtein: 6,
+				missingnessRate: .08,
+				totalProteins: 7e3,
+				daProteins: 200,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "TMTpro 18-Plex Phosphoproteomics Perturbation Study (12,000 Phosphosites, F = 1 Site, FC = 1.8)",
+			titleZh: "TMTpro 18 通道磷酸化修饰蛋白组学研究（12,000 磷酸化位点, F = 1, FC = 1.8）",
+			params: {
+				assayPlatform: "tmt_multiplex",
+				fdrMode: "proteome_bh_fdr",
+				tmtChannelsPerPlex: 18,
+				tmtBridgeChannels: 2,
+				foldChange: 1.8,
+				sdBioLog2: .35,
+				sdTechLog2: .15,
+				sdPeptideLog2: .28,
+				peptidesPerProtein: 1,
+				missingnessRate: .15,
+				totalProteins: 12e3,
+				daProteins: 300,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "Targeted PRM / MRM Biomarker Verification Assay (Single Protein Exact t-Test, FC = 1.5, σ_bio = 0.50)",
+			titleZh: "靶向质谱 PRM / MRM 候选蛋白标志物定量验证（单蛋白精确非中心 t 检验, FC = 1.5, σ_bio = 0.50）",
+			params: {
+				assayPlatform: "label_free_dia",
+				fdrMode: "single_protein_t",
+				foldChange: 1.5,
+				sdBioLog2: .5,
+				sdTechLog2: 0,
+				sdPeptideLog2: 0,
+				peptidesPerProtein: 5,
+				missingnessRate: 0,
+				alpha: .05,
+				power: .8
+			}
+		}
+	]) add({
+		procedureId: "msstats-proteomics-design",
+		hypothesisType: "inequality",
+		titleEn: preset.titleEn,
+		titleZh: preset.titleZh,
+		presetParams: preset.params
+	});
+	for (const preset of [
+		{
+			titleEn: "SCOPIT Single Rare Cell Subpopulation Atlas Discovery (π = 1.0%, ≥ 10 Cells at 95% Probability)",
+			titleZh: "SCOPIT 单一稀有细胞亚群图谱捕获（占比 1.0%, 至少捕获 10 个细胞, 95% 成功概率）",
+			params: {
+				designMode: "scopit_rare_subpop",
+				rareFreqPi: .01,
+				minCellsCapture: 10,
+				numRarePopulationsK: 1,
+				power: .95
+			}
+		},
+		{
+			titleEn: "SCOPIT Ultra-Rare Stem/Progenitor State Discovery (π = 0.2%, ≥ 15 Cells at 95% Probability)",
+			titleZh: "SCOPIT 超罕见干/祖细胞状态发现（占比 0.2%, 至少捕获 15 个细胞, 95% 成功概率）",
+			params: {
+				designMode: "scopit_rare_subpop",
+				rareFreqPi: .002,
+				minCellsCapture: 15,
+				numRarePopulationsK: 1,
+				power: .95
+			}
+		},
+		{
+			titleEn: "SCOPIT Joint Discovery of K = 5 Rare Cell States (Each π = 0.5%, ≥ 20 Cells Jointly at 95% Probability)",
+			titleZh: "SCOPIT 同时捕获 K = 5 类稀有细胞亚群多项分布设计（每类 0.5%, 各 ≥ 20 个细胞, 95% 联合概率）",
+			params: {
+				designMode: "scopit_rare_subpop",
+				rareFreqPi: .005,
+				minCellsCapture: 20,
+				numRarePopulationsK: 5,
+				power: .95
+			}
+		},
+		{
+			titleEn: "Spatial Transcriptomics (Xenium / CosMx / MERFISH) Multi-FOV Niche Comparison (6 FOVs/Patient, FC = 1.75)",
+			titleZh: "空间转录组（Xenium / CosMx / MERFISH）多视野生态位富集比较（6 FOV/患者, FC = 1.75）",
+			params: {
+				designMode: "spatial_fov_roi",
+				rareFreqPi: .04,
+				fovsPerSpecimen: 6,
+				cellsPerFov: 1500,
+				spatialLog2Fc: 1.75,
+				sdPatientSpatial: .55,
+				sdWithinTissueFov: .7,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "Multiplexed Tissue Imaging (CODEX / IMC) Tumor Tertiary Lymphoid Structure ROI Design (10 ROIs/Biopsy, FC = 2.0)",
+			titleZh: "多重组织成像（CODEX / IMC）三级淋巴结构空间 ROI 采样设计（10 ROI/活检, FC = 2.0）",
+			params: {
+				designMode: "spatial_fov_roi",
+				rareFreqPi: .02,
+				fovsPerSpecimen: 10,
+				cellsPerFov: 1200,
+				spatialLog2Fc: 2,
+				sdPatientSpatial: .65,
+				sdWithinTissueFov: .9,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "Whole-Slide High-Density Spatial Atlas Niche Comparison (20 FOVs/Specimen, Subtle FC = 1.5)",
+			titleZh: "全切片高密度空间图谱邻域微效比较（20 FOV/标本, 温和富集倍数 FC = 1.5）",
+			params: {
+				designMode: "spatial_fov_roi",
+				rareFreqPi: .08,
+				fovsPerSpecimen: 20,
+				cellsPerFov: 2500,
+				spatialLog2Fc: 1.5,
+				sdPatientSpatial: .45,
+				sdWithinTissueFov: .6,
+				alpha: .05,
+				power: .85
+			}
+		}
+	]) add({
+		procedureId: "spatial-scopit-fov-design",
+		hypothesisType: preset.params.designMode === "scopit_rare_subpop" ? "estimation" : "inequality",
+		titleEn: preset.titleEn,
+		titleZh: preset.titleZh,
+		presetParams: preset.params
+	});
+	for (const preset of [
+		{
+			titleEn: "Illumina MethylationEPICv2 Case-Control EWAS — Moderate Shift (|Δβ| = 5%, σ_β = 0.06, α = 9×10⁻⁸)",
+			titleZh: "Illumina EPICv2 病例对照全表观基因组 EWAS — 中等甲基化差异（|Δβ| = 5%, σ_β = 0.06, α = 9×10⁻⁸）",
+			params: {
+				ewasDesign: "case_control_beta",
+				deltaBeta: .05,
+				baselineBeta0: .5,
+				sdBiologicalBeta: .06,
+				sdTechnicalBeta: .015,
+				cellCovariateCount: 8,
+				r2ExposureCellComp: .1,
+				alpha: 9e-8,
+				power: .8
+			}
+		},
+		{
+			titleEn: "Illumina MethylationEPICv2 Environmental / Aging EWAS — Subtle Shift (|Δβ| = 2%, σ_β = 0.05, α = 9×10⁻⁸)",
+			titleZh: "Illumina EPICv2 环境暴露/衰老微效 EWAS（|Δβ| = 2%, σ_β = 0.05, α = 9×10⁻⁸）",
+			params: {
+				ewasDesign: "case_control_beta",
+				deltaBeta: .02,
+				baselineBeta0: .45,
+				sdBiologicalBeta: .05,
+				sdTechnicalBeta: .012,
+				cellCovariateCount: 10,
+				r2ExposureCellComp: .15,
+				alpha: 9e-8,
+				power: .8
+			}
+		},
+		{
+			titleEn: "Tumor vs. Normal Tissue 450K / EPIC EWAS — Strong Hypermethylation (|Δβ| = 12%, α = 2.4×10⁻⁷)",
+			titleZh: "肿瘤对比癌旁组织甲基化芯片 EWAS — 强高甲基化差异（|Δβ| = 12%, α = 2.4×10⁻⁷）",
+			params: {
+				ewasDesign: "case_control_beta",
+				deltaBeta: .12,
+				baselineBeta0: .2,
+				sdBiologicalBeta: .1,
+				sdTechnicalBeta: .015,
+				cellCovariateCount: 6,
+				r2ExposureCellComp: .2,
+				alpha: 24e-8,
+				power: .9
+			}
+		},
+		{
+			titleEn: "Discordant Monozygotic Twin EWAS — High Within-Pair Correlation (ρ = 0.75, |Δβ| = 3%, α = 9×10⁻⁸)",
+			titleZh: "表型不一致同卵双生子配对 EWAS — 高对内相关性（ρ = 0.75, |Δβ| = 3%, α = 9×10⁻⁸, Tsai & Bell 2015）",
+			params: {
+				ewasDesign: "paired_longitudinal_beta",
+				deltaBeta: .03,
+				baselineBeta0: .5,
+				sdBiologicalBeta: .06,
+				sdTechnicalBeta: .012,
+				pairedCorrelationRho: .75,
+				cellCovariateCount: 6,
+				alpha: 9e-8,
+				power: .8
+			}
+		},
+		{
+			titleEn: "Longitudinal Pre/Post Clinical Intervention Paired Blood EWAS (ρ = 0.65, |Δβ| = 4%, α = 9×10⁻⁸)",
+			titleZh: "临床药物干预前后自身配对全血甲基化 EWAS（ρ = 0.65, |Δβ| = 4%, α = 9×10⁻⁸）",
+			params: {
+				ewasDesign: "paired_longitudinal_beta",
+				deltaBeta: .04,
+				baselineBeta0: .4,
+				sdBiologicalBeta: .06,
+				sdTechnicalBeta: .015,
+				pairedCorrelationRho: .65,
+				cellCovariateCount: 8,
+				alpha: 9e-8,
+				power: .8
+			}
+		},
+		{
+			titleEn: "Targeted Pyrosequencing / Amplicon Bisulfite CpG Validation (10 Candidate CpGs Bonferroni α = 0.005, |Δβ| = 4%)",
+			titleZh: "靶向焦磷酸测序 / 扩增子甲基化候选位点独立验证（10 位点校正 α = 0.005, |Δβ| = 4%）",
+			params: {
+				ewasDesign: "case_control_beta",
+				deltaBeta: .04,
+				baselineBeta0: .35,
+				sdBiologicalBeta: .07,
+				sdTechnicalBeta: .01,
+				cellCovariateCount: 4,
+				r2ExposureCellComp: .05,
+				alpha: .005,
+				power: .85
+			}
+		}
+	]) add({
+		procedureId: "ewas-methylation-power",
+		hypothesisType: "inequality",
+		titleEn: preset.titleEn,
+		titleZh: preset.titleZh,
+		presetParams: preset.params
+	});
+	for (const preset of [
+		{
+			titleEn: "GCTA-GREML Quantitative Trait SNP-Heritability in Unrelated Cohort (h²_SNP = 20%, v_G = 2×10⁻⁵, Visscher 2014)",
+			titleZh: "GCTA-GREML 无关个体数量性状 SNP 遗传度估计（h²_SNP = 20%, v_G = 2×10⁻⁵, Visscher 2014）",
+			params: {
+				geneticMethod: "greml_quantitative",
+				h2Snp: .2,
+				varGrmOffDiag: 2e-5,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "GCTA-GREML Highly Polygenic Biomarker / Anthropometric Trait (h²_SNP = 35%, Power = 90%)",
+			titleZh: "GCTA-GREML 中高遗传度分子/人体测量数量性状（h²_SNP = 35%, 把握度 90%）",
+			params: {
+				geneticMethod: "greml_quantitative",
+				h2Snp: .35,
+				varGrmOffDiag: 2e-5,
+				alpha: .05,
+				power: .9
+			}
+		},
+		{
+			titleEn: "GCTA-GREML 1:1 Ascertained Case-Control Liability Heritability — Common Disease (K = 5%, h²_L = 20%)",
+			titleZh: "GCTA-GREML 1:1 病例对照常见病易感性尺度遗传度（人群患病率 K = 5%, h²_L = 20%）",
+			params: {
+				geneticMethod: "greml_case_control",
+				h2Snp: .2,
+				prevalenceK: .05,
+				sampleCasePropP: .5,
+				varGrmOffDiag: 2e-5,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "GCTA-GREML Case-Control Psychiatric / Rare Complex Disorder (K = 1%, P = 50%, h²_L = 25%)",
+			titleZh: "GCTA-GREML 低患病率复杂精神/神经疾病遗传度（患病率 K = 1%, 1:1 抽样, h²_L = 25%）",
+			params: {
+				geneticMethod: "greml_case_control",
+				h2Snp: .25,
+				prevalenceK: .01,
+				sampleCasePropP: .5,
+				varGrmOffDiag: 2e-5,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "Polygenic Risk Score (PRS) Quantitative Target Cohort Validation (Discovery N_train = 100k, h² = 25%, AVENGEME)",
+			titleZh: "多基因风险评分（PRS）连续表型独立队列验证（发现集 N = 10 万, h² = 25%, Dudbridge AVENGEME）",
+			params: {
+				geneticMethod: "prs_target_avengeme",
+				h2Snp: .25,
+				discoveryTrainN: 1e5,
+				effectiveSnpsM: 6e4,
+				causalFractionPi: 1,
+				prevalenceK: 0,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "Bayesian Shrinkage PRS (LDpred2 / PRS-CS) Clinical Case-Control Stratification (N_train = 250k, K = 5%, π_c = 0.15)",
+			titleZh: "贝叶斯稀疏收缩 PRS（LDpred2 / PRS-CS）临床病例对照风险分层验证（训练 N = 25 万, K = 5%, π_c = 0.15）",
+			params: {
+				geneticMethod: "prs_target_avengeme",
+				h2Snp: .2,
+				discoveryTrainN: 25e4,
+				effectiveSnpsM: 6e4,
+				causalFractionPi: .15,
+				prevalenceK: .05,
+				sampleCasePropP: .3,
+				alpha: .01,
+				power: .9
+			}
+		}
+	]) add({
+		procedureId: "greml-prs-heritability",
+		hypothesisType: "inequality",
+		titleEn: preset.titleEn,
+		titleZh: preset.titleZh,
+		presetParams: preset.params
+	});
+	for (const preset of [
+		{
+			titleEn: "Genome-Wide Brunello CRISPRko Proliferation Dropout Screen (19,000 Genes × 4 sgRNAs, 500× Rep, FC = 2.0)",
+			titleZh: "全基因组 Brunello CRISPRko 必需基因负向耗竭筛选（19,000 基因 × 4 sgRNA, 500× 覆盖, FC = 2.0）",
+			params: {
+				screenModality: "bulk_crispr_screen",
+				foldChange: 2,
+				guidesPerGene: 4,
+				guideEfficacy: .8,
+				cellRepresentation: 500,
+				readsPerGuide: 400,
+				cvGuideOverdisp: .3,
+				withinGeneRho: .15,
+				libraryGenes: 19e3,
+				expectedHitGenes: 500,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "Genome-Wide Drug-Resistance Synthetic-Lethal CRISPR Screen — Subtle Sensitizer (FC = 1.6, 6 sgRNAs/Gene)",
+			titleZh: "全基因组耐药合成致死 CRISPR 协同筛选 — 温和增敏靶点（FC = 1.6, 6 条 sgRNA/基因, 800× 覆盖）",
+			params: {
+				screenModality: "bulk_crispr_screen",
+				foldChange: 1.6,
+				guidesPerGene: 6,
+				guideEfficacy: .8,
+				cellRepresentation: 800,
+				readsPerGuide: 500,
+				cvGuideOverdisp: .28,
+				withinGeneRho: .12,
+				libraryGenes: 19e3,
+				expectedHitGenes: 300,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "Focused Kinome / Epigenetic Sub-Library Primary Organoid CRISPRi Screen (600 Genes, Tight Bottleneck 200×)",
+			titleZh: "激酶/表观调控聚焦子文库原代类器官 CRISPRi 筛选（600 基因, 受限细胞覆盖 200×, CV = 0.45）",
+			params: {
+				screenModality: "bulk_crispr_screen",
+				foldChange: 2,
+				guidesPerGene: 5,
+				guideEfficacy: .75,
+				cellRepresentation: 200,
+				readsPerGuide: 400,
+				cvGuideOverdisp: .45,
+				withinGeneRho: .2,
+				libraryGenes: 600,
+				expectedHitGenes: 40,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "Single-Cell Perturb-Seq Transcription-Factor Sub-Library (200 Genes × 3 sgRNAs, MOI = 0.30, FC = 1.5)",
+			titleZh: "单细胞 Perturb-Seq 转录因子调控网络筛选（200 靶基因 × 3 sgRNA, MOI = 0.30, 下游 FC = 1.5）",
+			params: {
+				screenModality: "perturb_seq_sc",
+				foldChange: 1.5,
+				guidesPerGene: 3,
+				guideEfficacy: .8,
+				meanUmiPerCell: 1.5,
+				cvGuideOverdisp: .8,
+				ntcControlCells: 1e3,
+				lentiviralMoi: .3,
+				libraryGenes: 200,
+				expectedHitGenes: 30,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "Single-Cell Perturb-Seq Enhancer CRISPRi Screen — Low-Abundance Readout Gene (μ = 0.5 UMI/Cell, FC = 1.6)",
+			titleZh: "单细胞非编码增强子 CRISPRi Perturb-Seq — 低丰度靶基因读出（μ = 0.5 UMI/cell, FC = 1.6）",
+			params: {
+				screenModality: "perturb_seq_sc",
+				foldChange: 1.6,
+				guidesPerGene: 4,
+				guideEfficacy: .75,
+				meanUmiPerCell: .5,
+				cvGuideOverdisp: .9,
+				ntcControlCells: 1500,
+				lentiviralMoi: .25,
+				libraryGenes: 150,
+				expectedHitGenes: 20,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "Large-Scale 1,000-Gene Perturb-Seq Atlas Screen (2 Compact Dual-Guides/Gene, MOI = 0.30, FC = 1.75)",
+			titleZh: "千基因大规模单细胞 Perturb-Seq 图谱筛选（1,000 基因 × 2 sgRNA, MOI = 0.30, FC = 1.75）",
+			params: {
+				screenModality: "perturb_seq_sc",
+				foldChange: 1.75,
+				guidesPerGene: 2,
+				guideEfficacy: .85,
+				meanUmiPerCell: 2,
+				cvGuideOverdisp: .75,
+				ntcControlCells: 2e3,
+				lentiviralMoi: .3,
+				libraryGenes: 1e3,
+				expectedHitGenes: 100,
+				alpha: .05,
+				power: .8
+			}
+		}
+	]) add({
+		procedureId: "crispr-pooled-screen-power",
+		hypothesisType: "inequality",
+		titleEn: preset.titleEn,
+		titleZh: preset.titleZh,
+		presetParams: preset.params
+	});
+	for (const preset of [
+		{
+			titleEn: "TRIPOD+AI Binary Logistic Risk Model Development — Conservative Signal (P = 12, φ = 25%, R²_CS = 0.10, S = 0.90)",
+			titleZh: "TRIPOD+AI 二分类临床风险预测模型开发 — 保守信噪比（P = 12 参数, 患病率 25%, R²_CS = 0.10, S = 0.90）",
+			params: {
+				modelStage: "binary_development",
+				candidateParamsP: 12,
+				prevalencePhi: .25,
+				r2Anticipated: .1,
+				shrinkageTarget: .9,
+				confidenceLevel: .95
+			}
+		},
+		{
+			titleEn: "Riley Binary Clinical Prediction Model — High-Dimensional Biomarker Panel (P = 24, φ = 17.4%, R²_CS = 0.288)",
+			titleZh: "Riley 二分类多标志物预测模型经典算例（P = 24 参数, 发生率 17.4%, R²_CS = 0.288, pmsampsize 基准）",
+			params: {
+				modelStage: "binary_development",
+				candidateParamsP: 24,
+				prevalencePhi: .174,
+				r2Anticipated: .288,
+				shrinkageTarget: .9,
+				confidenceLevel: .95
+			}
+		},
+		{
+			titleEn: "Time-to-Event Cox Prognostic Model Development (P = 30, Rate = 0.065/yr, Mean Follow-Up 2.07 yr, R²_CS = 0.051)",
+			titleZh: "生存时间 Cox 预后风险模型开发（P = 30 参数, 年发生率 0.065, 平均随访 2.07 年, Riley 2020 BMJ 算例）",
+			params: {
+				modelStage: "survival_development",
+				candidateParamsP: 30,
+				r2Anticipated: .051,
+				eventRatePerTime: .065,
+				meanFollowUpTime: 2.07,
+				horizonTimepoint: 2,
+				shrinkageTarget: .9,
+				confidenceLevel: .95
+			}
+		},
+		{
+			titleEn: "Continuous Clinical Biomarker Prediction Model Development (P = 25, R² = 0.20, Mean = 1.9, SD = 0.6, Riley 2019)",
+			titleZh: "连续结局多变量预测模型开发（P = 25 参数, 预期 R² = 0.20, 均值 1.9, SD = 0.6, Riley 2019 肺功能算例）",
+			params: {
+				modelStage: "continuous_development",
+				candidateParamsP: 25,
+				r2Anticipated: .2,
+				outcomeMeanIntercept: 1.9,
+				outcomeSdY: .6,
+				shrinkageTarget: .9,
+				confidenceLevel: .95
+			}
+		},
+		{
+			titleEn: "External Validation of Clinical AI Binary Risk Model — Moderate Prevalence (φ = 25%, C = 0.78, Slope CI Width ≤ 0.20)",
+			titleZh: "医疗 AI 二分类风险模型独立外部验证队列 — 常规发生率（φ = 25%, C = 0.78, 校准斜率 CI 宽 ≤ 0.20）",
+			params: {
+				modelStage: "binary_external_validation",
+				prevalencePhi: .25,
+				anticipatedCStat: .78,
+				targetSlopeCiWidth: .2,
+				targetCStatCiWidth: .1,
+				confidenceLevel: .95
+			}
+		},
+		{
+			titleEn: "External Validation of Rare-Outcome Clinical Deterioration AI Model (φ = 8%, C = 0.82, pmvalsampsize)",
+			titleZh: "低发生率重症恶化预警 AI 模型独立外部验证队列（发生率 φ = 8%, 预期 C = 0.82, pmvalsampsize）",
+			params: {
+				modelStage: "binary_external_validation",
+				prevalencePhi: .08,
+				anticipatedCStat: .82,
+				targetSlopeCiWidth: .2,
+				targetCStatCiWidth: .1,
+				confidenceLevel: .95
+			}
+		}
+	]) add({
+		procedureId: "prediction-model-riley",
+		hypothesisType: "estimation",
+		titleEn: preset.titleEn,
+		titleZh: preset.titleZh,
+		presetParams: preset.params
+	});
+	for (const preset of [
+		{
+			titleEn: "Simon's Optimal Two-Stage Phase II Trial (p₀ = 10% vs p₁ = 30%, One-Sided α = 0.05, Power = 80%)",
+			titleZh: "Simon Optimal 最优两阶段 II 期肿瘤单臂试验（p₀ = 10% vs p₁ = 30%, α = 0.05, 把握度 80%）",
+			params: {
+				designCriterion: "optimal",
+				p0Unacceptable: .1,
+				p1Desirable: .3,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "Simon's Minimax Two-Stage Phase II Trial (p₀ = 10% vs p₁ = 30%, One-Sided α = 0.05, Power = 80%)",
+			titleZh: "Simon Minimax 极小化最大样本两阶段 II 期试验（p₀ = 10% vs p₁ = 30%, α = 0.05, 把握度 80%）",
+			params: {
+				designCriterion: "minimax",
+				p0Unacceptable: .1,
+				p1Desirable: .3,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "Simon's Optimal Two-Stage Combination Immunotherapy Trial (p₀ = 20% vs p₁ = 40%, α = 0.05, Power = 80%)",
+			titleZh: "Simon Optimal 联合免疫治疗 II 期单臂试验（p₀ = 20% vs p₁ = 40%, α = 0.05, 把握度 80%）",
+			params: {
+				designCriterion: "optimal",
+				p0Unacceptable: .2,
+				p1Desirable: .4,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "Simon's Optimal High-Power Confirmatory Phase II Trial (p₀ = 20% vs p₁ = 40%, α = 0.05, Power = 90%)",
+			titleZh: "Simon Optimal 高把握度关键性 II 期单臂试验（p₀ = 20% vs p₁ = 40%, α = 0.05, 把握度 90%）",
+			params: {
+				designCriterion: "optimal",
+				p0Unacceptable: .2,
+				p1Desirable: .4,
+				alpha: .05,
+				power: .9
+			}
+		},
+		{
+			titleEn: "Simon's Optimal Refractory Salvage Oncology Trial (p₀ = 5% vs p₁ = 25%, α = 0.05, Power = 80%)",
+			titleZh: "Simon Optimal 末线难治性肿瘤探索性两阶段试验（p₀ = 5% vs p₁ = 25%, α = 0.05, 把握度 80%）",
+			params: {
+				designCriterion: "optimal",
+				p0Unacceptable: .05,
+				p1Desirable: .25,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "Jung (2004) Admissible Balanced Two-Stage Phase II Design (p₀ = 15% vs p₁ = 35%, α = 0.05, Power = 85%)",
+			titleZh: "Jung (2004) Admissible 容许均衡折衷两阶段 II 期设计（p₀ = 15% vs p₁ = 35%, α = 0.05, 把握度 85%）",
+			params: {
+				designCriterion: "admissible",
+				p0Unacceptable: .15,
+				p1Desirable: .35,
+				alpha: .05,
+				power: .85
+			}
+		}
+	]) add({
+		procedureId: "simon-two-stage-phase2",
+		hypothesisType: "superiority",
+		titleEn: preset.titleEn,
+		titleZh: preset.titleZh,
+		presetParams: preset.params
+	});
+	for (const preset of [
+		{
+			titleEn: "Acute Ischemic Stroke 90-Day Modified Rankin Scale (mRS) Proportional-Odds Shift Trial (Common OR = 1.60)",
+			titleZh: "急性缺血性卒中 90 天改良 Rankin 量表（mRS 6 级）比例优势偏移试验（共同 OR = 1.60）",
+			hyp: "inequality",
+			params: {
+				hypothesis: "inequality",
+				ordinalProfile: "mrs_stroke_6cat",
+				commonOddsRatio: 1.6,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "Respiratory / Infectious Disease 5-Category WHO Ordinal Scale RCT (Common OR = 1.50, Power = 90%)",
+			titleZh: "呼吸/感染性疾病 WHO 5 级临床转归有序量表随机对照试验（共同 OR = 1.50, 把握度 90%）",
+			hyp: "inequality",
+			params: {
+				hypothesis: "inequality",
+				ordinalProfile: "who_clinical_5cat",
+				commonOddsRatio: 1.5,
+				alpha: .05,
+				power: .9
+			}
+		},
+		{
+			titleEn: "Whitehead (1993) 4-Category Skewed Pain / Symptom Severity Ordinal Trial (Common OR = 2.00)",
+			titleZh: "Whitehead (1993) 4 级偏态症状严重度有序多分类试验（共同 OR = 2.00）",
+			hyp: "inequality",
+			params: {
+				hypothesis: "inequality",
+				ordinalProfile: "whitehead_4cat",
+				commonOddsRatio: 2,
+				alpha: .05,
+				power: .9
+			}
+		},
+		{
+			titleEn: "Stroke Thrombolysis / Thrombectomy mRS Ordinal Non-Inferiority Trial (True OR = 1.0, Margin OR_NI = 0.75)",
+			titleZh: "脑卒中溶栓/取栓 mRS 有序量表非劣效随机试验（等疗效 OR = 1.0, 非劣效界值 OR_NI = 0.75, α = 0.025）",
+			hyp: "non_inferiority",
+			params: {
+				hypothesis: "non_inferiority",
+				ordinalProfile: "mrs_stroke_6cat",
+				commonOddsRatio: 1,
+				niMarginOr: .75,
+				alpha: .025,
+				power: .8
+			}
+		},
+		{
+			titleEn: "7-Point Likert Functional Recovery Scale Non-Inferiority Trial (True OR = 1.05, Margin OR_NI = 0.80)",
+			titleZh: "7 级 Likert 功能康复有序量表非劣效试验（预期 OR = 1.05, 非劣效界值 OR_NI = 0.80, α = 0.025）",
+			hyp: "non_inferiority",
+			params: {
+				hypothesis: "non_inferiority",
+				ordinalProfile: "uniform_k_cat",
+				numCategoriesK: 7,
+				commonOddsRatio: 1.05,
+				niMarginOr: .8,
+				alpha: .025,
+				power: .8
+			}
+		}
+	]) add({
+		procedureId: "ordinal-proportional-odds",
+		hypothesisType: preset.hyp,
+		titleEn: preset.titleEn,
+		titleZh: preset.titleZh,
+		presetParams: preset.params
+	});
+	for (const preset of [
+		{
+			titleEn: "Hematopoietic Stem-Cell Transplant Relapse vs. Transplant Mortality Fine-Gray Trial (CIF₁ = 30%, sHR = 0.65)",
+			titleZh: "造血干细胞移植复发 vs 移植相关死亡竞争风险 Fine-Gray 试验（复发 CIF₁ = 30%, sHR = 0.65）",
+			params: {
+				subdistHazardRatio: .65,
+				cif1Control: .3,
+				cif2Competing: .2,
+				adminCensoringLoss: 0,
+				r2Covariates: 0,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "Chronic Kidney Disease Progression to ESKD with Competing Death (CIF₁ = 22%, Competing CIF₂ = 28%, sHR = 0.70)",
+			titleZh: "慢性肾脏病进展至终末期肾病（伴死亡竞争风险）Fine-Gray 试验（CIF₁ = 22%, CIF₂ = 28%, sHR = 0.70）",
+			params: {
+				subdistHazardRatio: .7,
+				cif1Control: .22,
+				cif2Competing: .28,
+				adminCensoringLoss: .1,
+				r2Covariates: 0,
+				alpha: .05,
+				power: .85
+			}
+		},
+		{
+			titleEn: "Cardio-Oncology Cardiovascular Death vs. Cancer Mortality Observational Fine-Gray Cohort (R²_cov = 0.20, sHR = 1.45)",
+			titleZh: "肿瘤心脏病学心血管死亡竞争风险观察性队列（协变量共线性 R² = 0.20, 风险暴露 sHR = 1.45）",
+			params: {
+				subdistHazardRatio: 1.45,
+				cif1Control: .15,
+				cif2Competing: .35,
+				adminCensoringLoss: .1,
+				r2Covariates: .2,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "Geriatric Hip-Fracture Second Fracture Trial with High Competing Mortality (CIF₁ = 18%, CIF₂ = 32%, sHR = 0.60)",
+			titleZh: "高龄髋部骨折再骨折预防试验（高全因死亡竞争风险 CIF₂ = 32%, CIF₁ = 18%, sHR = 0.60）",
+			params: {
+				subdistHazardRatio: .6,
+				cif1Control: .18,
+				cif2Competing: .32,
+				adminCensoringLoss: .05,
+				r2Covariates: 0,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "Latouche et al. (2004) Classic Balanced Competing-Risks Benchmark Design (CIF₁ = 30%, sHR = 0.50, Power = 80%)",
+			titleZh: "Latouche et al. (2004) 竞争风险比例亚分布风险经典基准设计（CIF₁ = 30%, sHR = 0.50, 把握度 80%）",
+			params: {
+				subdistHazardRatio: .5,
+				cif1Control: .3,
+				cif2Competing: .25,
+				adminCensoringLoss: 0,
+				r2Covariates: 0,
+				alpha: .05,
+				power: .8
+			}
+		}
+	]) add({
+		procedureId: "competing-risks-fine-gray",
+		hypothesisType: "inequality",
+		titleEn: preset.titleEn,
+		titleZh: preset.titleZh,
+		presetParams: preset.params
+	});
+	for (const preset of [
+		{
+			titleEn: "Immuno-Oncology Delayed-Separation RMST Trial (3-Month Delay, Post-Delay HR = 0.60, τ = 24m)",
+			titleZh: "肿瘤免疫治疗 3 个月延迟分离 RMST 优效试验（t_delay = 3 月, HR_post = 0.60, 评估窗 τ = 24 月）",
+			hyp: "inequality",
+			params: {
+				hypothesis: "inequality",
+				controlMedianSurv: 12,
+				delayTimeMonths: 3,
+				postDelayHr: .6,
+				tauHorizon: 24,
+				accrualDuration: 18,
+				followUpAfterAccrual: 18,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "Checkpoint Inhibitor 6-Month Late-Separation Phase III RMST Design (t_delay = 6m, HR_post = 0.55, τ = 36m)",
+			titleZh: "免疫检查点抑制剂 6 个月长延迟分离 III 期 RMST 设计（t_delay = 6 月, HR_post = 0.55, τ = 36 月）",
+			hyp: "inequality",
+			params: {
+				hypothesis: "inequality",
+				controlMedianSurv: 14,
+				delayTimeMonths: 6,
+				postDelayHr: .55,
+				tauHorizon: 36,
+				accrualDuration: 24,
+				followUpAfterAccrual: 24,
+				alpha: .05,
+				power: .9
+			}
+		},
+		{
+			titleEn: "Proportional-Hazards Zero-Delay RMST Benchmark Design (t_delay = 0m, HR = 0.65, τ = 24m, Uncensored Follow-Up)",
+			titleZh: "无延迟比例风险 RMST 基准设计（t_delay = 0, HR = 0.65, 评估窗 τ = 24 月, 全员随访满 τ）",
+			hyp: "inequality",
+			params: {
+				hypothesis: "inequality",
+				controlMedianSurv: 12,
+				delayTimeMonths: 0,
+				postDelayHr: .65,
+				tauHorizon: 24,
+				accrualDuration: 0,
+				followUpAfterAccrual: 24,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "Aggressive Metastatic Pancreatic/GBM Short-Horizon RMST Trial (m₀ = 8m, Delay = 2m, HR_post = 0.62, τ = 18m)",
+			titleZh: "晚期胰腺癌/胶质母细胞瘤短窗口 RMST 试验（m₀ = 8 月, 延迟 2 月, HR_post = 0.62, τ = 18 月）",
+			hyp: "inequality",
+			params: {
+				hypothesis: "inequality",
+				controlMedianSurv: 8,
+				delayTimeMonths: 2,
+				postDelayHr: .62,
+				tauHorizon: 18,
+				accrualDuration: 15,
+				followUpAfterAccrual: 12,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "Oncology De-Escalation RMST Non-Inferiority Trial (Equal Survival HR = 1.0, Margin -1.5 Months over τ = 24m)",
+			titleZh: "肿瘤降阶梯治疗 RMST 非劣效试验（等生存 HR = 1.0, 24 个月窗内非劣效界值 -1.5 个月, α = 0.025）",
+			hyp: "non_inferiority",
+			params: {
+				hypothesis: "non_inferiority",
+				controlMedianSurv: 15,
+				delayTimeMonths: 0,
+				postDelayHr: 1,
+				tauHorizon: 24,
+				accrualDuration: 18,
+				followUpAfterAccrual: 18,
+				niMarginMonths: 1.5,
+				alpha: .025,
+				power: .8
+			}
+		},
+		{
+			titleEn: "Cardiovascular MACE-Free Survival 36-Month RMST Non-Inferiority Trial (Margin -1.0 Month over τ = 36m)",
+			titleZh: "心血管无 MACE 生存 36 个月时间窗 RMST 非劣效试验（非劣效界值 -1.0 个月, α = 0.025）",
+			hyp: "non_inferiority",
+			params: {
+				hypothesis: "non_inferiority",
+				controlMedianSurv: 30,
+				delayTimeMonths: 0,
+				postDelayHr: .95,
+				tauHorizon: 36,
+				accrualDuration: 24,
+				followUpAfterAccrual: 24,
+				niMarginMonths: 1,
+				alpha: .025,
+				power: .85
+			}
+		}
+	]) add({
+		procedureId: "rmst-nonph-survival",
+		hypothesisType: preset.hyp,
+		titleEn: preset.titleEn,
+		titleZh: preset.titleZh,
+		presetParams: preset.params
+	});
+	for (const preset of [
+		{
+			titleEn: "CAR-T / Cell Therapy Curative Survival Trial — Both Cure & Latency Gain (π₀ = 25% → π₁ = 42%, HR_u = 0.80)",
+			titleZh: "CAR-T 细胞疗法混合治愈生存试验 — 长期治愈率与潜伏期双重获益（π₀ = 25% → π₁ = 42%, HR_u = 0.80）",
+			params: {
+				ctrlCureRatePi0: .25,
+				treatCureRatePi1: .42,
+				uncuredHazardRatio: .8,
+				uncuredMedianMonths: 10,
+				accrualDuration: 24,
+				followUpAfterAccrual: 36,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "Adjuvant Melanoma / NSCLC Immunotherapy Cure-Fraction Only Trial (π₀ = 35% → π₁ = 50%, Uncured HR_u = 1.0)",
+			titleZh: "黑色素瘤/肺癌术后辅助免疫治疗纯治愈率提升试验（π₀ = 35% → π₁ = 50%, 未治愈 HR_u = 1.0）",
+			params: {
+				ctrlCureRatePi0: .35,
+				treatCureRatePi1: .5,
+				uncuredHazardRatio: 1,
+				uncuredMedianMonths: 14,
+				accrualDuration: 24,
+				followUpAfterAccrual: 48,
+				alpha: .05,
+				power: .85
+			}
+		},
+		{
+			titleEn: "Pediatric Acute Lymphoblastic Leukemia High-Cure Consolidation Trial (π₀ = 70% → π₁ = 82%, HR_u = 0.85)",
+			titleZh: "儿童急性淋巴细胞白血病高治愈巩固治疗试验（长期治愈率 70% → 82%, HR_u = 0.85）",
+			params: {
+				ctrlCureRatePi0: .7,
+				treatCureRatePi1: .82,
+				uncuredHazardRatio: .85,
+				uncuredMedianMonths: 12,
+				accrualDuration: 36,
+				followUpAfterAccrual: 36,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "Locally Advanced Chemoradiotherapy Mixture Cure Trial — Latency Delay Only (π₀ = π₁ = 30%, HR_u = 0.65)",
+			titleZh: "局晚期同步放化疗混合治愈试验 — 治愈率不变仅延缓复发（π₀ = π₁ = 30%, 未治愈 HR_u = 0.65）",
+			params: {
+				ctrlCureRatePi0: .3,
+				treatCureRatePi1: .3,
+				uncuredHazardRatio: .65,
+				uncuredMedianMonths: 12,
+				accrualDuration: 24,
+				followUpAfterAccrual: 36,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "Relapsed Lymphoma Bispecific Antibody Curative Trial (π₀ = 15% → π₁ = 32%, HR_u = 0.75, Power = 90%)",
+			titleZh: "复发难治淋巴瘤双特异性抗体治愈平台试验（治愈率 15% → 32%, HR_u = 0.75, 把握度 90%）",
+			params: {
+				ctrlCureRatePi0: .15,
+				treatCureRatePi1: .32,
+				uncuredHazardRatio: .75,
+				uncuredMedianMonths: 8,
+				accrualDuration: 24,
+				followUpAfterAccrual: 30,
+				alpha: .05,
+				power: .9
+			}
+		}
+	]) add({
+		procedureId: "mixture-cure-survival",
+		hypothesisType: "inequality",
+		titleEn: preset.titleEn,
+		titleZh: preset.titleZh,
+		presetParams: preset.params
+	});
+	for (const preset of [
+		{
+			titleEn: "1:1 Individually Matched Case-Control Study — Dupont (1988) Benchmark (p₀ = 60%, OR = 3.0, φ = 0.20)",
+			titleZh: "1:1 个体匹配病例对照研究 — Dupont (1988) 经典基准（对照暴露率 60%, OR = 3.0, 相关 φ = 0.20）",
+			params: {
+				oddsRatio: 3,
+				p0ControlExposure: .6,
+				phiCorrelation: .2,
+				controlsPerCaseM: 1,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "1:3 Matched Case-Control Study — Rare Disease Efficiency Boost (p₀ = 60%, OR = 3.0, φ = 0.20, M = 3)",
+			titleZh: "1:3 个体匹配罕见病病例对照研究（对照暴露率 60%, OR = 3.0, 相关 φ = 0.20, M = 3）",
+			params: {
+				oddsRatio: 3,
+				p0ControlExposure: .6,
+				phiCorrelation: .2,
+				controlsPerCaseM: 3,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "1:2 Nested Biobank Case-Control Biomarker Study (p₀ = 25%, OR = 2.0, Moderate Matching Correlation φ = 0.15)",
+			titleZh: "1:2 生物样本库队列嵌套病例对照标志物研究（p₀ = 25%, OR = 2.0, 匹配相关 φ = 0.15）",
+			params: {
+				oddsRatio: 2,
+				p0ControlExposure: .25,
+				phiCorrelation: .15,
+				controlsPerCaseM: 2,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "1:4 Environmental Epidemiology Matched Case-Control — Low Exposure Prevalence (p₀ = 10%, OR = 2.2, φ = 0.25)",
+			titleZh: "1:4 环境流行病学匹配病例对照 — 低暴露率与居住地强相关（p₀ = 10%, OR = 2.2, φ = 0.25）",
+			params: {
+				oddsRatio: 2.2,
+				p0ControlExposure: .1,
+				phiCorrelation: .25,
+				controlsPerCaseM: 4,
+				alpha: .05,
+				power: .85
+			}
+		},
+		{
+			titleEn: "1:1 Sibling / Neighborhood Matched Case-Control — Strong Shared Exposure (p₀ = 35%, OR = 2.5, φ = 0.40)",
+			titleZh: "1:1 同胞/同社区匹配病例对照 — 高共享暴露相关性（p₀ = 35%, OR = 2.5, φ = 0.40）",
+			params: {
+				oddsRatio: 2.5,
+				p0ControlExposure: .35,
+				phiCorrelation: .4,
+				controlsPerCaseM: 1,
+				alpha: .05,
+				power: .8
+			}
+		}
+	]) add({
+		procedureId: "matched-case-control-dupont",
+		hypothesisType: "inequality",
+		titleEn: preset.titleEn,
+		titleZh: preset.titleZh,
+		presetParams: preset.params
+	});
+	for (const preset of [
+		{
+			titleEn: "EHR Target Trial Emulation — IPTW-ATE under Moderate Confounding (π_trt = 30%, C_PS = 0.75, d = 0.25)",
+			titleZh: "电子病历目标试验模拟（TTE）— 中度混杂 IPTW-ATE 加权（暴露率 30%, C_PS = 0.75, d = 0.25）",
+			params: {
+				weightEstimand: "iptw_ate",
+				standardizedDiffD: .25,
+				treatmentPrevalence: .3,
+				psCStatistic: .75,
+				outcomeR2Prog: 0,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "EHR Target Trial Emulation — Overlap Weights (ATO) under Strong Confounding (π_trt = 20%, C_PS = 0.85, d = 0.25)",
+			titleZh: "强适应证混杂真实世界队列 — 最小方差重叠权重 Overlap Weights（暴露率 20%, C_PS = 0.85, d = 0.25）",
+			params: {
+				weightEstimand: "overlap_ato",
+				standardizedDiffD: .25,
+				treatmentPrevalence: .2,
+				psCStatistic: .85,
+				outcomeR2Prog: 0,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "IPTW-ATE under Strong Confounding — Illustrating Extreme-Weight Variance Inflation (π_trt = 20%, C_PS = 0.85, d = 0.25)",
+			titleZh: "强混杂下传统 IPTW-ATE 方差膨胀评估（暴露率 20%, C_PS = 0.85, d = 0.25, 对比重叠权重）",
+			params: {
+				weightEstimand: "iptw_ate",
+				standardizedDiffD: .25,
+				treatmentPrevalence: .2,
+				psCStatistic: .85,
+				outcomeR2Prog: 0,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "Post-Marketing Registry IPTW-ATT on Treated Patients (Newly Launched Drug π_trt = 15%, C_PS = 0.72, d = 0.30)",
+			titleZh: "新药上市后登记队列处理组平均效应 IPTW-ATT（初期处方占比 15%, C_PS = 0.72, d = 0.30）",
+			params: {
+				weightEstimand: "iptw_att",
+				standardizedDiffD: .3,
+				treatmentPrevalence: .15,
+				psCStatistic: .72,
+				outcomeR2Prog: 0,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "Doubly-Robust AIPW Observational Cohort with Prognostic Covariate Adjustment (C_PS = 0.75, R²_Y = 0.25, d = 0.20)",
+			titleZh: "双重稳健（AIPW）观察性比较效果研究（倾向评分 C_PS = 0.75, 结局协变量解释度 R²_Y = 0.25, d = 0.20）",
+			params: {
+				weightEstimand: "overlap_ato",
+				standardizedDiffD: .2,
+				treatmentPrevalence: .35,
+				psCStatistic: .75,
+				outcomeR2Prog: .25,
+				alpha: .05,
+				power: .85
+			}
+		},
+		{
+			titleEn: "Propensity-Score Matching Weights (ATM) Smooth 1:1 Caliper Design (π_trt = 25%, C_PS = 0.78, d = 0.30)",
+			titleZh: "倾向性评分匹配权重（ATM）等效 1:1 卡钳匹配设计（暴露率 25%, C_PS = 0.78, d = 0.30）",
+			params: {
+				weightEstimand: "matching_atm",
+				standardizedDiffD: .3,
+				treatmentPrevalence: .25,
+				psCStatistic: .78,
+				outcomeR2Prog: 0,
+				alpha: .05,
+				power: .8
+			}
+		}
+	]) add({
+		procedureId: "propensity-score-iptw-power",
+		hypothesisType: "inequality",
+		titleEn: preset.titleEn,
+		titleZh: preset.titleZh,
+		presetParams: preset.params
+	});
+	for (const preset of [
+		{
+			titleEn: "Two-Stage Behavioral/Oncology SMART Comparing Embedded DTRs (Stage-1 Response γ = 50%, d = 0.45)",
+			titleZh: "两阶段 SMART 序贯多阶段适应性随机试验 — 内嵌动态治疗策略对比（一阶段应答率 50%, d = 0.45）",
+			params: {
+				adaptiveTrialType: "smart_two_stage_dtr",
+				standardizedEffectD: .45,
+				stage1ResponseRate1: .5,
+				stage1ResponseRate2: .5,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "Psychiatry / Addiction Refractory SMART Trial — Low Initial Response (γ₁ = 30%, γ₂ = 35%, d = 0.40)",
+			titleZh: "精神/成瘾医学低初期应答两阶段 SMART 试验（γ₁ = 30%, γ₂ = 35%, 动态策略效应 d = 0.40）",
+			params: {
+				adaptiveTrialType: "smart_two_stage_dtr",
+				standardizedEffectD: .4,
+				stage1ResponseRate1: .3,
+				stage1ResponseRate2: .35,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "HeartSteps Wearable Activity Micro-Randomized Trial (T = 210 Prompts, Availability 75%, p = 0.40, d_prox = 0.08)",
+			titleZh: "HeartSteps 可穿戴运动微随机试验 MRT（T = 210 决策点, 可用率 75%, 推送率 0.40, 近端效应 d = 0.08）",
+			params: {
+				adaptiveTrialType: "mrt_proximal_excursion",
+				standardizedEffectD: .08,
+				decisionPointsT: 210,
+				availabilityTau: .75,
+				randomizationProbP: .4,
+				trendDegreesQ: 1,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "30-Day Daily Smartphone Medication-Adherence MRT (T = 30 Days, Availability 90%, p = 0.50, d_prox = 0.15)",
+			titleZh: "30 天每日服药依从性移动医疗微随机试验 MRT（T = 30 天, 可用率 90%, 推送率 0.50, d_prox = 0.15）",
+			params: {
+				adaptiveTrialType: "mrt_proximal_excursion",
+				standardizedEffectD: .15,
+				decisionPointsT: 30,
+				availabilityTau: .9,
+				randomizationProbP: .5,
+				trendDegreesQ: 1,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "Digital Mental-Health JITAI MRT Testing Linear Habituation Time Trend (T = 180, q = 2 df, d_prox = 0.09)",
+			titleZh: "数字心理健康 JITAI 微随机试验（含随时间习惯化衰减斜率 2 自由度 F 检验, T = 180, d = 0.09）",
+			params: {
+				adaptiveTrialType: "mrt_proximal_excursion",
+				standardizedEffectD: .09,
+				decisionPointsT: 180,
+				availabilityTau: .7,
+				randomizationProbP: .4,
+				trendDegreesQ: 2,
+				alpha: .05,
+				power: .8
+			}
+		}
+	]) add({
+		procedureId: "smart-mrt-adaptive-design",
+		hypothesisType: "inequality",
+		titleEn: preset.titleEn,
+		titleZh: preset.titleZh,
+		presetParams: preset.params
+	});
+	for (const preset of [
+		{
+			titleEn: "Lin's Concordance Correlation (CCC) Clinical Assay Bridging Validation (ρ_c0 = 0.90 vs ρ_c1 = 0.95, One-Sided α = 0.025)",
+			titleZh: "Lin 一致性相关系数（CCC）临床定量试剂盒方法学比对验证（基准 0.90 vs 预期 0.95, 单侧 α = 0.025）",
+			hyp: "superiority",
+			params: {
+				studyModality: "lin_ccc_assay",
+				nullBenchmark0: .9,
+				expectedMetric1: .95,
+				locationShiftU: .1,
+				scaleShiftV: 1.05,
+				alpha: .025,
+				power: .8
+			}
+		},
+		{
+			titleEn: "Lin's CCC Digital Pathology / Omics Platform Reproducibility (ρ_c0 = 0.85 vs ρ_c1 = 0.92, Zero Location Bias)",
+			titleZh: "Lin 一致性相关系数（CCC）数字病理 / 组学平台重现性核验（基准 0.85 vs 预期 0.92, α = 0.05）",
+			hyp: "superiority",
+			params: {
+				studyModality: "lin_ccc_assay",
+				nullBenchmark0: .85,
+				expectedMetric1: .92,
+				locationShiftU: 0,
+				scaleShiftV: 1,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "Pivotal Multi-Reader Multi-Case (MRMC) Radiology AI ROC Study (J = 12 Readers, AUC 0.78 → 0.84, 1:1 Cases)",
+			titleZh: "关键性多阅片者多病例（MRMC）放射影像 AI 辅助阅片 ROC 研究（12 名医师, AUC 0.78 → 0.84, 1:1 配比）",
+			hyp: "inequality",
+			params: {
+				studyModality: "mrmc_obuchowski_roc",
+				nullBenchmark0: .78,
+				expectedMetric1: .84,
+				numReadersJ: 12,
+				ctrlToCaseRatioK: 1,
+				readerModalityVar: 2e-4,
+				corrR1SameReader: .47,
+				corrR2DiffReaderSameMod: .03,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "Breast / Chest Screening MRMC Reader Study — Enriched 2:1 Controls (J = 16 Readers, AUC 0.80 → 0.85)",
+			titleZh: "乳腺/胸部影像筛查 MRMC 多阅片者研究 — 2:1 阴阳性富集病例集（16 名医师, AUC 0.80 → 0.85）",
+			hyp: "inequality",
+			params: {
+				studyModality: "mrmc_obuchowski_roc",
+				nullBenchmark0: .8,
+				expectedMetric1: .85,
+				numReadersJ: 16,
+				ctrlToCaseRatioK: 2,
+				readerModalityVar: 3e-4,
+				corrR1SameReader: .47,
+				corrR2DiffReaderSameMod: .03,
+				alpha: .05,
+				power: .8
+			}
+		},
+		{
+			titleEn: "Exploratory Multi-Reader Pathology AI Study (J = 6 Pathologists, Large ΔAUC 0.75 → 0.85, Obuchowski-Rockette)",
+			titleZh: "探索性多病理医师 AI 辅助诊断 MRMC ROC 研究（6 名病理医师, ΔAUC: 0.75 → 0.85）",
+			hyp: "inequality",
+			params: {
+				studyModality: "mrmc_obuchowski_roc",
+				nullBenchmark0: .75,
+				expectedMetric1: .85,
+				numReadersJ: 6,
+				ctrlToCaseRatioK: 1,
+				readerModalityVar: 2e-4,
+				corrR1SameReader: .5,
+				corrR2DiffReaderSameMod: .02,
+				alpha: .05,
+				power: .8
+			}
+		}
+	]) add({
+		procedureId: "ccc-and-mrmc-diagnostic",
+		hypothesisType: preset.hyp,
+		titleEn: preset.titleEn,
+		titleZh: preset.titleZh,
+		presetParams: preset.params
+	});
+	add({
+		procedureId: "gwas-association-power",
+		hypothesisType: "inequality",
+		titleEn: "Proteome-Wide Olink / SomaScan trans-pQTL Mapping (3,000 Proteins Bonferroni α = 1.5×10⁻¹¹, h² = 1.5%)",
+		titleZh: "全蛋白组 Olink / SomaScan 反式 trans-pQTL 关联定位（3,000 蛋白多重校正 α = 1.5×10⁻¹¹, h² = 1.5%）",
+		presetParams: {
+			traitMode: "quantitative_qtl",
+			snpHeritabilityH2: .015,
+			ldR2: .95,
+			alpha: 15e-12,
+			power: .8
+		}
+	});
+	add({
+		procedureId: "gwas-association-power",
+		hypothesisType: "inequality",
+		titleEn: "Biobank Phenome-Wide Association Scan (PheWAS across 1,500 ICD Traits, α = 3.3×10⁻¹¹, RAF = 0.20, GRR = 1.30)",
+		titleZh: "生物样本库全表型组关联扫描 PheWAS（1,500 个疾病表型 α = 3.3×10⁻¹¹, RAF = 0.20, GRR = 1.30）",
+		presetParams: {
+			traitMode: "case_control_trend",
+			riskAlleleFreqPa: .2,
+			prevalencePd: .04,
+			geneticModel: "multiplicative",
+			rrAa: 1.3,
+			alpha: 33e-12,
+			allocationRatio: 3,
+			power: .8
+		}
+	});
+	add({
+		procedureId: "gwas-association-power",
+		hypothesisType: "inequality",
+		titleEn: "Single-Cell Context-Specific cis-eQTL Cohort (Strong Cell-State Locus h² = 8%, α = 5×10⁻⁶)",
+		titleZh: "单细胞细胞状态特异顺式 cis-eQTL 队列（强细胞亚群效应 h² = 8%, α = 5×10⁻⁶）",
+		presetParams: {
+			traitMode: "quantitative_qtl",
+			snpHeritabilityH2: .08,
+			ldR2: .95,
+			alpha: 5e-6,
+			power: .8
+		}
+	});
+	add({
+		procedureId: "two-poisson-rates",
+		hypothesisType: "superiority",
+		titleEn: "Phase III Respiratory Vaccine Efficacy Trial — VE > 30% Super-Superiority (True VE = 70%, Incidence 2%/yr)",
+		titleZh: "呼吸道传染病 III 期疫苗保护效力超优效试验（要求 VE 下限 > 30%, 真实 VE = 70%, 年发病率 2%）",
+		presetParams: {
+			hypothesis: "vaccine_superiority",
+			rate1: .006,
+			rate2: .02,
+			rrMargin: .7,
+			exposureTime: 1,
+			allocationRatio: 1,
+			alpha: .025,
+			power: .9
+		}
+	});
+	add({
+		procedureId: "two-poisson-rates",
+		hypothesisType: "superiority",
+		titleEn: "High-Dose vs. Standard Influenza Vaccine Relative VE > 10% Trial (Rate 1.8% vs 2.6%, RR₀ = 0.90)",
+		titleZh: "高剂量对比标准流感疫苗相对保护率超优效试验（要求相对 VE > 10%, 发病率 1.8% vs 2.6%）",
+		presetParams: {
+			hypothesis: "vaccine_superiority",
+			rate1: .018,
+			rate2: .026,
+			rrMargin: .9,
+			exposureTime: 1,
+			allocationRatio: 1,
+			alpha: .025,
+			power: .85
+		}
+	});
+	add({
+		procedureId: "negative-binomial-rates",
+		hypothesisType: "inequality",
+		titleEn: "Heart Failure Recurrent Hospitalizations Trial (Overdispersed NB κ = 1.1, Rate 0.45 → 0.32/yr, Power = 90%)",
+		titleZh: "心力衰竭复发住院事件过离散负二项随机试验（κ = 1.1, 年事件率 0.45 → 0.32, 把握度 90%）",
+		presetParams: {
+			dispersionK: 1.1,
+			rate1: .45,
+			rate2: .32,
+			followUpTime: 1.5,
+			allocationRatio: 1,
+			alpha: .05,
+			power: .9
+		}
+	});
+	add({
+		procedureId: "negative-binomial-rates",
+		hypothesisType: "inequality",
+		titleEn: "Severe Asthma / COPD Annual Exacerbation Biologic Trial (NB κ = 0.65, Rate 1.40 → 0.85/yr)",
+		titleZh: "重度哮喘 / 慢阻肺急性加重单抗负二项试验（离散 κ = 0.65, 年急性加重率 1.40 → 0.85）",
+		presetParams: {
+			dispersionK: .65,
+			rate1: 1.4,
+			rate2: .85,
+			followUpTime: 1,
+			allocationRatio: 1,
+			alpha: .05,
+			power: .9
+		}
+	});
+	add({
+		procedureId: "mams-platform-design",
+		hypothesisType: "inequality",
+		titleEn: "Biomarker-Guided Oncology Master Protocol Platform (4 Targeted Arms vs Shared Control, 3 Stages, O'Brien-Fleming)",
+		titleZh: "肿瘤主方案伞式/平台试验（4 个靶向治疗臂共享对照, 3 阶段期中淘汰, O'Brien-Fleming 边界）",
+		presetParams: {
+			gArms: 4,
+			jStages: 3,
+			spending: "obrien_fleming",
+			power: .85
+		}
+	});
+	add({
+		procedureId: "stepped-wedge-crd",
+		hypothesisType: "inequality",
+		titleEn: "Pragmatic ICU Two-Period Cluster-Crossover Analog (S = 2 Rollout Steps, Low ICU ICC = 0.02, m = 40/Period)",
+		titleZh: "重症监护室（ICU）两周期整群交叉实施试验（S = 2 步转换, 低簇内相关 ICC = 0.02, 每期 40 例）",
+		presetParams: {
+			stepsS: 2,
+			icc: .02,
+			clusterPeriodSizeM: 40,
+			power: .85
+		}
+	});
+	add({
+		procedureId: "stepped-wedge-crd",
+		hypothesisType: "inequality",
+		titleEn: "Multi-Hospital EHR Sepsis Alert Stepped-Wedge Rollout (S = 8 Steps, ICC = 0.03, m = 50 Admissions/Step)",
+		titleZh: "多中心医院电子病历脓毒症预警阶梯楔形推广试验（S = 8 个转换步, ICC = 0.03, 每期 50 例住院）",
+		presetParams: {
+			stepsS: 8,
+			icc: .03,
+			clusterPeriodSizeM: 50,
+			power: .9
+		}
+	});
 	return entries;
 }
 var DESIGN_PRESETS = buildDesignPresets();
@@ -15055,6 +21625,199 @@ function parseStudyDescriptionOffline(prompt) {
 			rationaleEn: "Detected ICH E5/E17 MRCT regional bridging study; matched Quan et al. (2010) Method 1 regional consistency kernel.",
 			auditNotesZh: ["按照 ICH E17 与 NMPA/PMDA 指导原则，Method 1 通常要求区域疗效点估计保留全球总疗效 ≥ 50% 的无条件/条件概率 ≥ 80%。"],
 			auditNotesEn: ["Per ICH E17 / PMDA Method 1, regional sample fraction is sized so P(regional effect ≥ 50% of global effect) ≥ 80%."],
+			source: "local_expert_engine"
+		};
+	}
+	if (/msstats|proteom|metabolom|lipidom|蛋白质组|蛋白组|代谢组|脂质组|\btmt(?:pro)?\b|dia-?ms|lc-?ms/i.test(text)) {
+		params.assayPlatform = /\btmt|itraq|多通道|multiplex/i.test(text) ? "tmt_multiplex" : "label_free_dia";
+		const fcM = text.match(/(?:\bfc\b|fold[\s-]*change|倍数(?:变化)?)\s*[=:约为]?\s*(\d+(?:\.\d+)?)/i);
+		if (fcM) params.foldChange = Number(fcM[1]);
+		return {
+			procedureId: "msstats-proteomics-design",
+			solveTarget: "sample_size",
+			params,
+			rationaleZh: "识别到定量蛋白质组 / 代谢组质谱实验设计，已匹配 Choi et al. (2014, MSstats / MSstatsTMT) 混合效应方差分解与 BH-FDR 引擎。",
+			rationaleEn: "Detected quantitative proteomics / metabolomics mass-spectrometry study; matched Choi et al. (2014, MSstats / MSstatsTMT) mixed-effects & BH-FDR engine.",
+			auditNotesZh: ["质谱实验中增加独立生物学受试者数 n 的效能收益远高于对同一标本重复进样（R > 1）。"],
+			auditNotesEn: ["In LC-MS/MS proteomics, adding independent biological replicates lowers total contrast SE far more effectively than technical replicate injections."],
+			source: "local_expert_engine"
+		};
+	}
+	if (/crispr|perturb-?seq|crop-?seq|mageck|sgrna|功能筛选|基因敲除文库/i.test(text)) {
+		params.screenModality = /perturb-?seq|crop-?seq|单细胞.*sgrna|single[\s-]*cell.*crispr/i.test(text) ? "perturb_seq_sc" : "bulk_crispr_screen";
+		const fcM = text.match(/(?:\bfc\b|fold[\s-]*change|倍数)\s*[=:约为]?\s*(\d+(?:\.\d+)?)/i);
+		if (fcM) params.foldChange = Number(fcM[1]);
+		return {
+			procedureId: "crispr-pooled-screen-power",
+			solveTarget: "sample_size",
+			params,
+			rationaleZh: "识别到混合 CRISPR 功能基因组筛选 / 单细胞 Perturb-seq 设计，已匹配 Li et al. (2014, MAGeCK) / Dixit et al. (2016) 多向导负二项聚合引擎。",
+			rationaleEn: "Detected pooled CRISPR screen / single-cell Perturb-seq design; matched Li et al. (2014, MAGeCK) / Dixit et al. (2016) guide-aggregation engine.",
+			auditNotesZh: ["负向耗竭 CRISPR 筛选请务必在感染与传代全程维持 ≥ 500× 细胞/sgRNA 覆盖度，防止传代瓶颈随机漂变掩盖真实必需基因。"],
+			auditNotesEn: ["Maintain ≥ 500× bottleneck cell representation per sgRNA throughout passaging in dropout screens to prevent stochastic drift noise."],
+			source: "local_expert_engine"
+		};
+	}
+	if (/scopit|稀有(?:细胞)?亚群捕获|rare\s+(?:cell\s+)?subpopulation|空间转录组.*(?:fov|视野|roi)|spatial\s+(?:transcriptom|omics)|merfish|xenium|cosmx|codex/i.test(text)) {
+		params.designMode = /fov|视野|\broi\b|merfish|xenium|cosmx|codex|空间转录组.*比较|spatial.*niche/i.test(text) && !/scopit/i.test(text) ? "spatial_fov_roi" : "scopit_rare_subpop";
+		return {
+			procedureId: "spatial-scopit-fov-design",
+			solveTarget: "sample_size",
+			params,
+			rationaleZh: "识别到单细胞稀有亚群捕获（SCOPIT）或空间组学多视野（FOV/ROI）设计，已匹配 Davis et al. (2019) / Baker et al. (2023) 引擎。",
+			rationaleEn: "Detected SCOPIT rare cell-subpopulation capture or multi-FOV spatial omics study; matched Davis et al. (2019) / Baker et al. (2023) engine.",
+			auditNotesZh: ["多患者空间组学组间检验须以独立患者组织标本为统计单元，切勿将同一切片的多个 FOV 视为独立样本。"],
+			auditNotesEn: ["Spatial omics group comparisons must treat biological specimens—not individual FOVs within the same tissue—as independent replicates."],
+			source: "local_expert_engine"
+		};
+	}
+	if (/\bewas\b|表观基因组|甲基化芯片|dna\s+methylation|epicv?2?\b|450k|delta\s*beta|Δβ/i.test(text)) {
+		params.ewasDesign = /双生子|twin|配对|前后对照|paired|longitudinal/i.test(text) ? "paired_longitudinal_beta" : "case_control_beta";
+		if (!params.alpha) params.alpha = /450k/i.test(text) ? 24e-8 : 9e-8;
+		return {
+			procedureId: "ewas-methylation-power",
+			solveTarget: "sample_size",
+			params,
+			rationaleZh: "识别到 DNA 甲基化芯片表观基因组关联研究（EWAS），已匹配 Mansell et al. (2019, EPIC α=9e-8) / Tsai & Bell (2015) 引擎。",
+			rationaleEn: "Detected DNA methylation array EWAS study; matched Mansell et al. (2019, EPIC α=9e-8) / Tsai & Bell (2015) engine.",
+			auditNotesZh: ["全血或混合组织 EWAS 建议预留细胞组分反卷积（如 Houseman / EpiDISH）协变量共线性引起的方差膨胀。"],
+			auditNotesEn: ["Account for Houseman/EpiDISH cell-type deconvolution covariates when exposure shifts tissue cell proportions."],
+			source: "local_expert_engine"
+		};
+	}
+	if (/greml|gcta|snp[\s-]*heritability|snp\s*遗传度|多基因风险评分|polygenic\s+risk\s+score|\bprs\b|avengeme/i.test(text)) {
+		params.geneticMethod = /\bprs\b|polygenic\s+risk\s+score|多基因风险评分|avengeme/i.test(text) ? "prs_target_avengeme" : /病例对照|case[\s-]*control|liability|易感性/i.test(text) ? "greml_case_control" : "greml_quantitative";
+		const h2M = text.match(/(?:h\^?2|遗传度|heritability)\s*[=:约为]?\s*(0\.\d+)/i);
+		if (h2M) params.h2Snp = Number(h2M[1]);
+		return {
+			procedureId: "greml-prs-heritability",
+			solveTarget: "sample_size",
+			params,
+			rationaleZh: "识别到无关个体 GCTA-GREML SNP 遗传度或多基因风险评分（PRS）验证队列设计，已匹配 Visscher et al. (2014) / Dudbridge (2013, AVENGEME) 引擎。",
+			rationaleEn: "Detected GCTA-GREML SNP-heritability or Polygenic Risk Score (PRS) target cohort design; matched Visscher et al. (2014) / Dudbridge (2013) engine.",
+			auditNotesZh: ["GCTA-GREML 标准误与总样本量 N 成反比（SE ≈ 316/N），而 PRS 预测解释度同时受外部发现集训练样本量 N_train 制约。"],
+			auditNotesEn: ["GCTA-GREML SE scales inversely with N (~316/N), while PRS predictive R² attenuates when discovery GWAS training N_train is finite."],
+			source: "local_expert_engine"
+		};
+	}
+	if (/pmsampsize|pmvalsampsize|\briley\b|tripod|临床预测模型|风险预测模型|clinical\s+prediction\s+model|prognostic\s+model.*shrinkage/i.test(text)) {
+		params.modelStage = /外部验证|external\s+validation|pmvalsampsize/i.test(text) ? "binary_external_validation" : /生存|time[\s-]*to[\s-]*event|\bcox\b/i.test(text) ? "survival_development" : /连续|线性预测|continuous/i.test(text) ? "continuous_development" : "binary_development";
+		return {
+			procedureId: "prediction-model-riley",
+			solveTarget: "sample_size",
+			params,
+			rationaleZh: "识别到多变量临床预测模型 / 医疗 AI 开发或外部验证需求，已匹配 TRIPOD+AI 推荐的 Riley et al. (2019/2020/2024, pmsampsize / pmvalsampsize) 引擎。",
+			rationaleEn: "Detected multivariable clinical prediction / AI risk model design; matched TRIPOD+AI Riley et al. (2019/2020/2024, pmsampsize / pmvalsampsize) engine.",
+			auditNotesZh: ["候选参数自由度 P 须包含变量筛选前考虑的全部多分类哑变量、非线性样条（RCS）节点及交互项，切勿沿用粗糙的 10 EPV 经验法则。"],
+			auditNotesEn: ["Count all candidate dummy terms, nonlinear spline knots, and interactions in P prior to variable selection rather than using the outdated 10-EPV heuristic."],
+			source: "local_expert_engine"
+		};
+	}
+	if (/\bsimon\b.*(?:two[\s-]*stage|两阶段|phase\s*ii|optimal|minimax)|两阶段.*(?:minimax|optimal|单臂)/i.test(text)) {
+		params.designCriterion = /minimax|极小化最大/i.test(text) ? "minimax" : /admissible|容许/i.test(text) ? "admissible" : "optimal";
+		return {
+			procedureId: "simon-two-stage-phase2",
+			solveTarget: "sample_size",
+			params,
+			rationaleZh: "识别到肿瘤 II 期单臂 Simon 两阶段无效早停设计，已匹配 Simon (1989) Optimal / Minimax 与 Jung (2004) 精确二项枚举引擎。",
+			rationaleEn: "Detected Phase II single-arm Simon's two-stage design; matched Simon (1989) exact Optimal / Minimax / Admissible binomial enumeration engine.",
+			auditNotesZh: ["Optimal 准则最小化无效药物下的期望暴露受试者数 EN(p₀)，而 Minimax 准则最小化最大计划入组例数 N。"],
+			auditNotesEn: ["Optimal minimizes expected enrollment EN(p₀) when a therapy is inactive, whereas Minimax minimizes maximum total sample size N."],
+			source: "local_expert_engine"
+		};
+	}
+	if (/proportional[\s-]*odds|比例优势|有序(?:多)?分类|modified\s+rankin|\bmrs\b.*(?:卒中|stroke|shift|偏移)|whitehead/i.test(text)) {
+		params.hypothesis = isNI ? "non_inferiority" : "inequality";
+		return {
+			procedureId: "ordinal-proportional-odds",
+			solveTarget: "sample_size",
+			params,
+			rationaleZh: "识别到有序多分类比例优势比（如卒中 mRS 量表偏移）临床试验设计，已匹配 Whitehead (1993, Hmisc::posamsize) 累积 Logit 引擎。",
+			rationaleEn: "Detected ordered categorical proportional-odds (mRS / ordinal shift) design; matched Whitehead (1993, Hmisc::posamsize) cumulative logit engine.",
+			auditNotesZh: ["保留全量表有序等级信息（而非生硬二分类截断）通常可在相同临床效应下节省 20%~30% 随机化样本量。"],
+			auditNotesEn: ["Analyzing the full ordered scale via proportional odds typically saves 20%-30% sample size compared with arbitrary binary dichotomization."],
+			source: "local_expert_engine"
+		};
+	}
+	if (/fine[\s-]*gray|竞争风险|competing\s+risk|subdistribution\s+hazard|\bshr\b/i.test(text)) return {
+		procedureId: "competing-risks-fine-gray",
+		solveTarget: "sample_size",
+		params,
+		rationaleZh: "识别到存在竞争风险事件的生存分析设计，已匹配 Fine & Gray (1999) / Latouche et al. (2004) 亚分布风险比（sHR）引擎。",
+		rationaleEn: "Detected competing-risks time-to-event design; matched Fine & Gray (1999) / Latouche et al. (2004) subdistribution hazard ratio (sHR) engine.",
+		auditNotesZh: ["当非目标死因或移植相关死亡等竞争事件发生率较高时，请使用真实累积发生率（CIF）而非传统 1-KM 估计规划主事件数。"],
+		auditNotesEn: ["Specify true Cause-1 Cumulative Incidence Function (CIF) rather than 1 - Kaplan-Meier, which overestimates event incidence under competing risks."],
+		source: "local_expert_engine"
+	};
+	if (/\brmst\b|限制性平均生存|restricted\s+mean\s+survival|延迟起效|delayed\s+(?:treatment\s+)?(?:effect|separation)|非比例风险/i.test(text)) {
+		params.hypothesis = isNI ? "non_inferiority" : "inequality";
+		return {
+			procedureId: "rmst-nonph-survival",
+			solveTarget: "sample_size",
+			params,
+			rationaleZh: "识别到非比例风险 / 免疫治疗延迟分离限制性平均生存时间（ΔRMST）设计，已匹配 Royston & Parmar (2013) / Luo et al. (2019, SSRMST) 引擎。",
+			rationaleEn: "Detected non-proportional hazards / delayed-effect Restricted Mean Survival Time (ΔRMST) design; matched Royston & Parmar (2013) / Luo et al. (2019) engine.",
+			auditNotesZh: ["请确保总试验随访跨度（入组期 + 最短继续随访期）覆盖预设里程碑时间窗 τ，以保证 τ 处 Kaplan-Meier 积分可识别。"],
+			auditNotesEn: ["Ensure maximum follow-up (accrual + minimum follow-up) exceeds milestone horizon τ so Kaplan-Meier RMST(τ) is identifiable without tail extrapolation."],
+			source: "local_expert_engine"
+		};
+	}
+	if (/mixture\s+cure|混合治愈|长期治愈率|long[\s-]*term\s+cure|cure[\s-]*(?:fraction|model|plateau|survival)|nphmc|\bcar-?t\b.*治愈/i.test(text)) return {
+		procedureId: "mixture-cure-survival",
+		solveTarget: "sample_size",
+		params,
+		rationaleZh: "识别到具有长期临床治愈平台期的混合治愈生存试验设计，已匹配 Wang, Zhang & Lu (2012, NPHMC) 比例风险混合治愈引擎。",
+		rationaleEn: "Detected curative plateau survival trial; matched Wang, Zhang & Lu (2012, NPHMC) proportional-hazards mixture cure engine.",
+		auditNotesZh: ["治愈模型试验需规划充分的末例继续随访期（通常 ≥ 2~3 倍未治愈亚群中位复发时间），以便可靠区分长期治愈平台与潜伏期延缓。"],
+		auditNotesEn: ["Plan mature follow-up (≥ 2-3× uncured median event time) to distinguish long-term cure plateau gains from uncured latency delays."],
+		source: "local_expert_engine"
+	};
+	if (/匹配病例对照|matched\s+case[\s-]*control|dupont|epi\.sscc|嵌套病例对照|nested\s+case[\s-]*control/i.test(text)) return {
+		procedureId: "matched-case-control-dupont",
+		solveTarget: "sample_size",
+		params,
+		rationaleZh: "识别到 1:M 个体匹配或队列嵌套病例对照研究，已匹配 Dupont (1988, epiR::epi.sscc) 含对内暴露相关性 φ 的精确引擎。",
+		rationaleEn: "Detected 1:M matched / nested case-control study; matched Dupont (1988, epiR::epi.sscc) correlated-exposure engine.",
+		auditNotesZh: ["缺乏先验匹配暴露相关性时，Dupont (1988) 建议保守取 φ = 0.20，避免独立性假设（φ = 0）低估所需病例匹配集数量。"],
+		auditNotesEn: ["When within-pair exposure correlation φ is unknown, Dupont (1988) recommends setting φ = 0.20 rather than assuming independence (φ = 0)."],
+		source: "local_expert_engine"
+	};
+	if (/倾向(?:性)?评分|propensity\s+score|\biptw\b|overlap\s+weight|重叠权重|目标试验模拟|target\s+trial\s+emulation/i.test(text)) {
+		params.weightEstimand = /overlap|重叠权重|\bato\b/i.test(text) ? "overlap_ato" : /\batt\b/i.test(text) ? "iptw_att" : /matching\s+weight|匹配权重/i.test(text) ? "matching_atm" : "iptw_ate";
+		return {
+			procedureId: "propensity-score-iptw-power",
+			solveTarget: "sample_size",
+			params,
+			rationaleZh: "识别到观察性真实世界倾向性评分加权 / 目标试验模拟因果推断设计，已匹配 Austin (2021) / Li, Thomas & Li (2019) Kish 有效样本量引擎。",
+			rationaleEn: "Detected observational propensity-score weighting / Target Trial Emulation study; matched Austin (2021) / Li et al. (2019) Kish VIF & ESS engine.",
+			auditNotesZh: ["当倾向性评分区分度 C_PS ≥ 0.80（强混杂）时，传统 IPTW 易受极端权重膨胀影响，改用重叠权重（Overlap Weights）可显著提升有效样本量 ESS。"],
+			auditNotesEn: ["When PS C-statistic ≥ 0.80 (strong confounding), Overlap Weights (ATO) avoid extreme-weight inflation and preserve much higher effective sample size than IPTW-ATE."],
+			source: "local_expert_engine"
+		};
+	}
+	if (/\bsmart\b.*(?:动态|自适应|dtr|regime|两阶段)|动态治疗策略|dynamic\s+treatment\s+regime|微随机|micro[\s-]*randomized|\bmrt\b.*(?:mhealth|push|prompt|wearable|decision)|jitai/i.test(text)) {
+		params.adaptiveTrialType = /微随机|micro[\s-]*randomized|\bmrt\b|jitai/i.test(text) ? "mrt_proximal_excursion" : "smart_two_stage_dtr";
+		return {
+			procedureId: "smart-mrt-adaptive-design",
+			solveTarget: "sample_size",
+			params,
+			rationaleZh: "识别到序贯多阶段适应性随机试验（SMART）或数字医疗微随机试验（MRT），已匹配 Murphy (2005) / Liao et al. (2016, MRTSampleSize) 引擎。",
+			rationaleEn: "Detected two-stage SMART dynamic treatment regime or mHealth Micro-Randomized Trial (MRT); matched Murphy (2005) / Liao et al. (2016) engine.",
+			auditNotesZh: ["微随机试验（MRT）务必如实估计受试者平均可接收推送可用率（τ_avail < 1），可用率减半会使所需入组人数近似翻倍。"],
+			auditNotesEn: ["In mHealth MRTs, account realistically for participant availability τ_avail < 1; halving availability approximately doubles required participants."],
+			source: "local_expert_engine"
+		};
+	}
+	if (/\bmrmc\b|多阅片者|multi[\s-]*reader|obuchowski|concordance\s+correlation|一致性相关系数|\bccc\b.*(?:lin|一致|assay|平台)/i.test(text)) {
+		params.studyModality = /\bmrmc\b|多阅片者|multi[\s-]*reader|obuchowski/i.test(text) ? "mrmc_obuchowski_roc" : "lin_ccc_assay";
+		return {
+			procedureId: "ccc-and-mrmc-diagnostic",
+			solveTarget: "sample_size",
+			params,
+			rationaleZh: "识别到多阅片者多病例（MRMC）影像诊断 ROC 或 Lin 一致性相关系数（CCC）验证研究，已匹配 Obuchowski-Rockette-Hillis / Lin (1989) 引擎。",
+			rationaleEn: "Detected Multi-Reader Multi-Case (MRMC) imaging ROC or Lin's Concordance Correlation (CCC) validation study; matched Obuchowski-Rockette-Hillis / Lin (1989) engine.",
+			auditNotesZh: ["MRMC 影像研究中阅片医师人数 J 与病例数 N 共同决定统计把握度上限，请同时核查结果中的固定阅片人数理论最大把握度。"],
+			auditNotesEn: ["In MRMC reader studies, finite reader count J imposes an asymptotic power ceiling even as case N grows; inspect maxPowerInfiniteCasesAtJ in summary metrics."],
 			source: "local_expert_engine"
 		};
 	}
@@ -15715,8 +22478,8 @@ function executeProcedureGrid(procedure, solveTarget, rawInputs) {
 				dropoutRate,
 				dropoutAdjustedN: computeDropoutAdjustedN(evalRes.n1, evalRes.n2, evalRes.totalN, dropoutRate),
 				achievedPower: evalRes.power,
-				targetPower: Number(params.confidenceLevel ?? targetPower),
-				alpha: Number((1 - Number(params.confidenceLevel ?? .95)).toFixed(4)),
+				targetPower: params.confidenceLevel !== void 0 ? Number(params.confidenceLevel) : targetPower,
+				alpha: params.confidenceLevel !== void 0 ? Number((1 - Number(params.confidenceLevel)).toFixed(4)) : alpha,
 				effectSize: evalRes.effectSize,
 				effectLabelEn: evalRes.effectLabelEn,
 				effectLabelZh: evalRes.effectLabelZh,
@@ -15937,14 +22700,17 @@ function generatePermutedBlockSchedule(input) {
 }
 // src/validation/literatureBenchmarks.ts
 /**
-* Stratified Literature & Reference Software Benchmark Suite (30 cases covering 24/55 engines, 7/7 omics & genetics):
+* Stratified Literature & Reference Software Benchmark Suite (50 cases covering 39/70 engines, 12/12 omics & genetics):
 * - Tier 1 (9 cases verified against live-executed R package outputs): Bioconductor RNASeqPower 1.54.0 (3 cases),
 *   CRAN pwr (3 cases), CRAN PowerTOST (2 cases), and scPower DE kernel via MKmisc 2.0 (1 case, Δpower < 0.01).
-* - Tier 2 (21 cases verified against published peer-reviewed tables, package documentation values, and analytical formulas):
-*   Purcell et al. 2003 / published GeneticsDesign::GPC value, Lee et al. 2012 SKAT / Liu 2009, Feng et al. 2011 GWAPower,
-*   Brion et al. 2013 mRnd, Burgess 2014, Kelly et al. 2015, Jung 2005, Diletti et al. 1991, Cohen 1988, Zar 2010,
-*   Chow et al. 2018, Farrington & Manning 1990, A'Hern 2001, Schoenfeld 1983, Walter et al. 1998, Sozu et al. 2015,
-*   Fritz & MacKinnon 2007, Quan et al. 2010, Wilks 1941 / Hahn & Meeker 1991, and Hanley & Lippman-Hand 1983.
+* - Tier 2 (41 cases verified against published peer-reviewed tables, package documentation values, and analytical formulas):
+*   Purcell et al. 2003 / GPC, Lee et al. 2012 SKAT / Liu 2009, Feng et al. 2011 GWAPower, Brion et al. 2013 mRnd,
+*   Burgess 2014, Kelly et al. 2015, Jung 2005, Choi et al. 2014 MSstats, Davis et al. 2019 SCOPIT, Mansell et al. 2019 EPIC EWAS,
+*   Visscher et al. 2014 GCTA-GREML, Li et al. 2014 MAGeCK, Riley et al. 2019/2020 pmsampsize (binary/continuous/survival),
+*   Simon 1989 Table 1 (Optimal & Minimax), Whitehead 1993, Latouche et al. 2004 Fine-Gray, Royston & Parmar 2013 / Luo 2019 RMST,
+*   Wang et al. 2012 NPHMC, Dupont 1988 / epiR::epi.sscc (1:1 & 1:3), Austin 2021 IPTW, Murphy 2005 SMART, Liao et al. 2016 MRT,
+*   Lin 1989 CCC, Diletti et al. 1991, Cohen 1988, Zar 2010, Chow et al. 2018, Farrington & Manning 1990, A'Hern 2001,
+*   Schoenfeld 1983, Walter et al. 1998, Sozu et al. 2015, Fritz & MacKinnon 2007, Quan et al. 2010, Wilks 1941, and Hanley 1983.
 */
 var LITERATURE_BENCHMARKS = [
 	{
@@ -16541,6 +23307,415 @@ var LITERATURE_BENCHMARKS = [
 		expectedMetric: "totalN",
 		expectedValue: 93,
 		tolerance: 0
+	},
+	{
+		id: "bench-msstats-choi-2014-mixed",
+		procedureId: "msstats-proteomics-design",
+		titleEn: "Quantitative Proteomics Mixed-Effects Non-Central t Design (Choi et al. 2014 MSstats: FC = 1.5, σ_bio = 0.40, σ_tech = 0.15, σ_pep = 0.25, F_eff = 4)",
+		titleZh: "定量蛋白质组 MSstats 混合效应方差分解精确 t 检验 (Choi et al. 2014: FC=1.5, 有效蛋白 log₂ SD=0.4451 -> 11/组)",
+		citation: "Choi et al. (2014), Bioinformatics 30(17):2524-2526 (MSstats mixed-effects variance σ²_eff = 0.16 + 0.0225 + 0.0625/4 = 0.198125; exact non-central t: n=10 gives 0.7939, n=11/arm gives 0.8343)",
+		inputs: {
+			assayPlatform: "label_free_dia",
+			fdrMode: "single_protein_t",
+			foldChange: 1.5,
+			sdBioLog2: .4,
+			sdTechLog2: .15,
+			sdPeptideLog2: .25,
+			techRunsPerSample: 1,
+			peptidesPerProtein: 5,
+			missingnessRate: .2,
+			alpha: .05,
+			power: .8,
+			allocationRatio: 1,
+			dropoutRate: 0
+		},
+		expectedMetric: "n1",
+		expectedValue: 11,
+		tolerance: 0
+	},
+	{
+		id: "bench-scopit-davis-2019-rare1pct",
+		procedureId: "spatial-scopit-fov-design",
+		titleEn: "SCOPIT Single-Cell Rare Subpopulation Exact Discovery (Davis, Gao & Navin 2019: π = 1.0%, c_min = 10 Cells, 95% Capture)",
+		titleZh: "SCOPIT 单细胞稀有亚群精确捕获细胞数 (Davis et al. 2019 BMC Bioinformatics: π=1%, 至少捕获 10 个细胞, 95% 概率 -> N = 1,568)",
+		citation: "Davis, Gao & Navin (2019), BMC Bioinformatics 20:566 (exact Binomial upper tail P(X >= 10 | N, p=0.01) >= 0.95: N=1567 gives 0.94995, exact N=1568 gives 0.95020)",
+		inputs: {
+			designMode: "scopit_rare_subpop",
+			rareFreqPi: .01,
+			minCellsCapture: 10,
+			numRarePopulationsK: 1,
+			power: .95,
+			dropoutRate: 0
+		},
+		expectedMetric: "totalN",
+		expectedValue: 1568,
+		tolerance: 0
+	},
+	{
+		id: "bench-ewas-mansell-2019-epic-9e8",
+		procedureId: "ewas-methylation-power",
+		titleEn: "Illumina MethylationEPIC Genome-Wide EWAS Threshold (Mansell et al. 2019: |Δβ| = 0.05, σ_β = 0.06, α = 9×10⁻⁸, Power = 80%)",
+		titleZh: "Illumina EPIC 甲基化芯片全基因组阈值样本量 (Mansell et al. 2019 BMC Genomics: |Δβ|=0.05, σ=0.06, α=9e-8 -> 118/组)",
+		citation: "Mansell et al. (2019), BMC Genomics 20:366 (EPIC genome-wide significance α = 9×10⁻⁸, exact two-sample non-central t at d = 0.05/0.06 = 0.8333 -> n1 = n2 = 118, Total N = 236)",
+		inputs: {
+			ewasDesign: "case_control_beta",
+			deltaBeta: .05,
+			baselineBeta0: .5,
+			sdBiologicalBeta: .06,
+			sdTechnicalBeta: 0,
+			cellCovariateCount: 0,
+			r2ExposureCellComp: 0,
+			alpha: 9e-8,
+			power: .8,
+			allocationRatio: 1,
+			dropoutRate: 0
+		},
+		expectedMetric: "n1",
+		expectedValue: 118,
+		tolerance: 0
+	},
+	{
+		id: "bench-greml-visscher-2014-h2-20pct",
+		procedureId: "greml-prs-heritability",
+		solveTarget: "power",
+		titleEn: "GCTA-GREML Unrelated Quantitative SNP-Heritability Power (Visscher et al. 2014: N = 5,000, h²_SNP = 0.20, v_G = 2×10⁻⁵)",
+		titleZh: "GCTA-GREML 无关个体数量性状 SNP 遗传度把握度 (Visscher et al. 2014 PLOS Genetics: N=5000, h²=0.20 -> SE=0.06325, Power=0.885379)",
+		citation: "Visscher et al. (2014), PLOS Genetics 10(4):e1004269 Eq. (4) & (11): Var(h²) = 2/(N²·2e-5) = 0.004 (SE = 0.063246), exact 1-df non-central χ²(ncp = 10.0) power = 0.885379",
+		inputs: {
+			geneticMethod: "greml_quantitative",
+			h2Snp: .2,
+			varGrmOffDiag: 2e-5,
+			n1: 5e3,
+			alpha: .05,
+			dropoutRate: 0
+		},
+		expectedMetric: "achievedPower",
+		expectedValue: .885379,
+		tolerance: 2e-5
+	},
+	{
+		id: "bench-crispr-mageck-li-2014",
+		procedureId: "crispr-pooled-screen-power",
+		titleEn: "Genome-Wide 4-sgRNA/Gene Pooled CRISPR Dropout Screen (Li et al. 2014 MAGeCK: 19,000 Genes, 500× Rep, FC = 2.0, BH-FDR = 5%)",
+		titleZh: "全基因组 4-sgRNA/基因混合 CRISPR 筛选重复数 (Li et al. 2014 MAGeCK: 19,000 基因, 500× 覆盖, FC=2.0, FDR=5% -> 4 重复/组)",
+		citation: "Li et al. (2014), Genome Biology 15:554 & Hart et al. (2014), Mol Syst Biol 10:733 (NB guide-to-gene variance v_gene = 0.03421 + Jung BH-FDR α*=1.20e-3: n=3 gives 0.6373, n=4/condition gives 0.8407)",
+		inputs: {
+			screenModality: "bulk_crispr_screen",
+			foldChange: 2,
+			guidesPerGene: 4,
+			guideEfficacy: .8,
+			cellRepresentation: 500,
+			readsPerGuide: 400,
+			cvGuideOverdisp: .3,
+			withinGeneRho: .15,
+			libraryGenes: 19e3,
+			expectedHitGenes: 500,
+			alpha: .05,
+			power: .8,
+			dropoutRate: 0
+		},
+		expectedMetric: "n1",
+		expectedValue: 4,
+		tolerance: 0
+	},
+	{
+		id: "bench-riley-2020-bmj-binary-p24",
+		procedureId: "prediction-model-riley",
+		titleEn: "Riley Multivariable Binary Prediction Model — Published pmsampsize Vignette (P = 24, φ = 0.174, R²_CS = 0.288, S = 0.90)",
+		titleZh: "Riley 二分类临床预测模型最低样本量 (Riley et al. 2019/2020 & CRAN pmsampsize 文献算例: P=24, φ=0.174, R²_CS=0.288 -> N = 662)",
+		citation: "Riley et al. (2019), Stat Med 38:1276-1296 & CRAN pmsampsize documentation worked example: pmsampsize(type=\"b\", csrsquared=0.288, parameters=24, prevalence=0.174) -> C1=623, C2=662, C3=221, Final N = 662",
+		inputs: {
+			modelStage: "binary_development",
+			candidateParamsP: 24,
+			prevalencePhi: .174,
+			r2Anticipated: .288,
+			shrinkageTarget: .9,
+			confidenceLevel: .95,
+			dropoutRate: 0
+		},
+		expectedMetric: "totalN",
+		expectedValue: 662,
+		tolerance: 0
+	},
+	{
+		id: "bench-riley-2019-continuous-fev1-918",
+		procedureId: "prediction-model-riley",
+		titleEn: "Riley Multivariable Continuous Prediction Model — Published FEV1 Example (P = 25, R² = 0.20, Mean = 1.9, SD = 0.6, S = 0.90)",
+		titleZh: "Riley 连续结局多变量预测模型最低样本量 (Riley et al. 2019 Stat Med Part I 肺功能算例: P=25, R²=0.20 -> N = 918)",
+		citation: "Riley et al. (2019), Stat Med 38(7):1262-1275 Abstract & Section 4 applied FEV1 example (P = 25 parameters, R² = 0.20, shrinkage >= 0.90 -> exact minimum N = 918 subjects, 36.7 subjects/parameter)",
+		inputs: {
+			modelStage: "continuous_development",
+			candidateParamsP: 25,
+			r2Anticipated: .2,
+			outcomeMeanIntercept: 1.9,
+			outcomeSdY: .6,
+			shrinkageTarget: .9,
+			confidenceLevel: .95,
+			dropoutRate: 0
+		},
+		expectedMetric: "totalN",
+		expectedValue: 918,
+		tolerance: 0
+	},
+	{
+		id: "bench-riley-2020-bmj-survival-5143",
+		procedureId: "prediction-model-riley",
+		titleEn: "Riley Time-to-Event Cox Prognostic Model — BMJ 2020 Example 2 (P = 30, R²_CS = 0.051, Rate = 0.065, Mean Follow-Up = 2.07)",
+		titleZh: "Riley 生存时间 Cox 预后模型最低样本量 (Riley et al. 2020 BMJ 368:m441 Example 2: P=30, R²_CS=0.051 -> N = 5,143)",
+		citation: "Riley et al. (2020), BMJ 368:m441 Example 2: pmsampsize(type=\"s\", csrsquared=0.051, parameters=30, rate=0.065, timepoint=2, meanfup=2.07) -> exact minimum N = 5,143 (692 events, EPP = 23.1)",
+		inputs: {
+			modelStage: "survival_development",
+			candidateParamsP: 30,
+			r2Anticipated: .051,
+			eventRatePerTime: .065,
+			meanFollowUpTime: 2.07,
+			horizonTimepoint: 2,
+			shrinkageTarget: .9,
+			confidenceLevel: .95,
+			dropoutRate: 0
+		},
+		expectedMetric: "totalN",
+		expectedValue: 5143,
+		tolerance: 0
+	},
+	{
+		id: "bench-simon-1989-table1-optimal",
+		procedureId: "simon-two-stage-phase2",
+		titleEn: "Simon's Two-Stage Phase II Optimal Design — Simon (1989) Table 1 (p₀ = 0.10, p₁ = 0.30, α = 0.05, Power = 80%)",
+		titleZh: "Simon (1989) Table 1 两阶段 II 期 Optimal 最优设计 (p₀=0.10, p₁=0.30, α=0.05, 1-β=0.80 -> r₁/n₁=1/10, r/n=5/29)",
+		citation: "Simon (1989), Controlled Clinical Trials 10(1):1-10, Table 1 (p1 - p0 = 0.20: Optimal design r1/n1 = 1/10, r/n = 5/29, EN(p0) = 15.0, PET(p0) = 0.74 -> Total N = 29)",
+		inputs: {
+			designCriterion: "optimal",
+			p0Unacceptable: .1,
+			p1Desirable: .3,
+			alpha: .05,
+			power: .8,
+			dropoutRate: 0
+		},
+		expectedMetric: "totalN",
+		expectedValue: 29,
+		tolerance: 0
+	},
+	{
+		id: "bench-simon-1989-table1-minimax",
+		procedureId: "simon-two-stage-phase2",
+		titleEn: "Simon's Two-Stage Phase II Minimax Design — Simon (1989) Table 1 (p₀ = 0.10, p₁ = 0.30, α = 0.05, Power = 80%)",
+		titleZh: "Simon (1989) Table 1 两阶段 II 期 Minimax 极小化最大样本设计 (p₀=0.10, p₁=0.30 -> r₁/n₁=1/15, r/n=5/25)",
+		citation: "Simon (1989), Controlled Clinical Trials 10(1):1-10, Table 1 (Minimax design r1/n1 = 1/15, r/n = 5/25, EN(p0) = 19.5, PET(p0) = 0.55 -> Total N = 25)",
+		inputs: {
+			designCriterion: "minimax",
+			p0Unacceptable: .1,
+			p1Desirable: .3,
+			alpha: .05,
+			power: .8,
+			dropoutRate: 0
+		},
+		expectedMetric: "totalN",
+		expectedValue: 25,
+		tolerance: 0
+	},
+	{
+		id: "bench-whitehead-1993-ordinal-table1",
+		procedureId: "ordinal-proportional-odds",
+		titleEn: "Ordered Categorical Proportional-Odds Score Test — Whitehead (1993) Table I (4 Categories: 0.1/0.2/0.3/0.4, OR = 2.0, Power = 90%)",
+		titleZh: "Whitehead (1993) Table I 有序四分类比例优势比模型 (对照组 10%/20%/30%/40%, OR=2.0, α=0.05, Power=90% -> 143/组)",
+		citation: "Whitehead (1993), Stat Med 12(24):2257-2271 Eq. (5) & Table I (4-level skewed profile, 1 - sum(p_bar^3) = 0.9199 -> exact n = 142.3 -> 143/arm, Total N = 286)",
+		inputs: {
+			hypothesis: "inequality",
+			ordinalProfile: "whitehead_4cat",
+			commonOddsRatio: 2,
+			alpha: .05,
+			power: .9,
+			allocationRatio: 1,
+			dropoutRate: 0
+		},
+		expectedMetric: "n1",
+		expectedValue: 143,
+		tolerance: 0
+	},
+	{
+		id: "bench-latouche-2004-fine-gray",
+		procedureId: "competing-risks-fine-gray",
+		titleEn: "Competing Risks Fine-Gray Subdistribution Hazard Formula — Latouche et al. (2004) (CIF₁ = 30%, sHR = 0.50, α = 0.05, Power = 80%)",
+		titleZh: "竞争风险 Fine-Gray 比例亚分布风险样本量 (Latouche et al. 2004 Stat Med: CIF₁=30%, sHR=0.50 -> 65.3 主事件, 142/组)",
+		citation: "Latouche, Porcher & Chevret (2004), Stat Med 23(21):3263-3274 Eq. (4): E1 = 4*(1.96+0.8416)^2/(ln 0.5)^2 = 65.346 events; pooled ψ1 = 0.5*(0.30 + 1 - 0.70^0.5) = 0.23167 -> n = ceil(141.03) = 142/arm",
+		inputs: {
+			subdistHazardRatio: .5,
+			cif1Control: .3,
+			cif2Competing: .25,
+			adminCensoringLoss: 0,
+			r2Covariates: 0,
+			alpha: .05,
+			power: .8,
+			allocationRatio: 1,
+			dropoutRate: 0
+		},
+		expectedMetric: "n1",
+		expectedValue: 142,
+		tolerance: 0
+	},
+	{
+		id: "bench-rmst-royston-luo-closedform",
+		procedureId: "rmst-nonph-survival",
+		titleEn: "Restricted Mean Survival Time Exact Uncensored Exponential Identity (Royston & Parmar 2013 / Luo 2019: m₀ = 12m, HR = 0.65, τ = 24m)",
+		titleZh: "限制性平均生存时间 RMST 解析方差恒等式核验 (Royston & Parmar 2013 / Luo 2019: m₀=12m, HR=0.65, τ=24m -> 144/组)",
+		citation: "Royston & Parmar (2013), BMC Med Res Methodol 13:152 & Luo et al. (2019), Clin Trials 16:616-625: exact Var(min(T,τ)) = (1 - 2λτe^{-λτ} - e^{-2λτ})/λ² gives σ0²=73.237, σ1²=73.172, ΔRMST=2.8332m -> n = ceil(143.16) = 144/arm",
+		inputs: {
+			hypothesis: "inequality",
+			controlMedianSurv: 12,
+			delayTimeMonths: 0,
+			postDelayHr: .65,
+			tauHorizon: 24,
+			accrualDuration: 0,
+			followUpAfterAccrual: 24,
+			alpha: .05,
+			power: .8,
+			allocationRatio: 1,
+			dropoutRate: 0
+		},
+		expectedMetric: "n1",
+		expectedValue: 144,
+		tolerance: 0
+	},
+	{
+		id: "bench-mixture-cure-wang-2012-nphmc",
+		procedureId: "mixture-cure-survival",
+		titleEn: "Proportional-Hazards Mixture Cure Survival Model — Wang, Zhang & Lu (2012) (π₀ = 25% → π₁ = 42%, HR_u = 0.80, T_a = 24m, T_f = 36m)",
+		titleZh: "比例风险混合长期治愈生存模型 (Wang, Zhang & Lu 2012 Stat Med / NPHMC: 治愈率 25%→42%, HR_u=0.80 -> 98/组)",
+		citation: "Wang, Zhang & Lu (2012), Stat Med 31(29):3959-3971 & Cai et al. (2014), CMPB 113:290-300 (non-proportional mixture cure weighted-logrank integral -> exact n1 = n2 = 98, Total N = 196)",
+		inputs: {
+			ctrlCureRatePi0: .25,
+			treatCureRatePi1: .42,
+			uncuredHazardRatio: .8,
+			uncuredMedianMonths: 10,
+			accrualDuration: 24,
+			followUpAfterAccrual: 36,
+			alpha: .05,
+			power: .8,
+			allocationRatio: 1,
+			dropoutRate: 0
+		},
+		expectedMetric: "n1",
+		expectedValue: 98,
+		tolerance: 0
+	},
+	{
+		id: "bench-dupont-1988-matched-1to1",
+		procedureId: "matched-case-control-dupont",
+		titleEn: "1:1 Matched Case-Control with Correlated Exposure — Dupont (1988) p. 1164 & epiR::epi.sscc (p₀ = 0.60, OR = 3.0, φ = 0.20)",
+		titleZh: "1:1 匹配病例对照研究含暴露相关性 (Dupont 1988 Biometrics p.1164 & CRAN epiR 文档值: p₀=0.60, OR=3.0, φ=0.20 -> 81 对)",
+		citation: "Dupont (1988), Biometrics 44(4):1157-1168 (p. 1164) & published CRAN epiR::epi.sscc documentation example: OR=3.0, p0=0.60, r=1, phi.coef=0.20, power=0.80 -> exact 81 cases + 81 controls = 162",
+		inputs: {
+			oddsRatio: 3,
+			p0ControlExposure: .6,
+			phiCorrelation: .2,
+			controlsPerCaseM: 1,
+			alpha: .05,
+			power: .8,
+			dropoutRate: 0
+		},
+		expectedMetric: "n1",
+		expectedValue: 81,
+		tolerance: 0
+	},
+	{
+		id: "bench-dupont-1988-matched-1to3",
+		procedureId: "matched-case-control-dupont",
+		titleEn: "1:3 Matched Case-Control with Correlated Exposure — Dupont (1988) & epiR::epi.sscc (p₀ = 0.60, OR = 3.0, φ = 0.20, M = 3)",
+		titleZh: "1:3 匹配病例对照研究样本量 (Dupont 1988 & CRAN epiR::epi.sscc 文档值: p₀=0.60, OR=3.0, φ=0.20, M=3 -> 51 例病例)",
+		citation: "Dupont (1988), Biometrics 44(4):1157-1168 & published CRAN epiR::epi.sscc documentation example: OR=3.0, p0=0.60, r=3, phi.coef=0.20, power=0.80 -> exact 50.603 -> 51 cases",
+		inputs: {
+			oddsRatio: 3,
+			p0ControlExposure: .6,
+			phiCorrelation: .2,
+			controlsPerCaseM: 3,
+			alpha: .05,
+			power: .8,
+			dropoutRate: 0
+		},
+		expectedMetric: "n1",
+		expectedValue: 51,
+		tolerance: 0
+	},
+	{
+		id: "bench-austin-2021-ps-iptw-unconfounded",
+		procedureId: "propensity-score-iptw-power",
+		titleEn: "Observational Propensity-Score Weighting Unconfounded Limit & Overlap Efficiency (Austin 2021 / Li et al. 2019: π = 30%, C_PS = 0.75, ATO)",
+		titleZh: "观察性倾向性评分重叠权重 Overlap Weights 有效样本量 (Li, Thomas & Li 2019 Am J Epidemiol: π=30%, C_PS=0.75, d=0.25 -> N = 720)",
+		citation: "Li, Thomas & Li (2019), Am J Epidemiol 188(1):250-257 & Austin (2021), Stat Med 40:6150-6163 (logit-normal PS calibrated to π=0.30, C=0.75 gives exact ATO Kish VIF = 1.2032 -> N = 720, n1 = 216)",
+		inputs: {
+			weightEstimand: "overlap_ato",
+			standardizedDiffD: .25,
+			treatmentPrevalence: .3,
+			psCStatistic: .75,
+			outcomeR2Prog: 0,
+			alpha: .05,
+			power: .8,
+			dropoutRate: 0
+		},
+		expectedMetric: "totalN",
+		expectedValue: 720,
+		tolerance: 1
+	},
+	{
+		id: "bench-murphy-2005-smart-dtr",
+		procedureId: "smart-mrt-adaptive-design",
+		titleEn: "Two-Stage SMART Embedded Dynamic Treatment Regime Comparison — Murphy (2005) (γ₁ = γ₂ = 50%, d = 0.50, α = 0.05, Power = 80%)",
+		titleZh: "两阶段 SMART 内嵌动态治疗策略对比 (Murphy 2005 Stat Med: 一阶段应答率 50% → VIF=1.50, d=0.50 -> 95/臂, 总 N = 190)",
+		citation: "Murphy (2005), Stat Med 24(10):1455-1481 & Oetting et al. (2011) Eq. (5): Var = σ²[(2-γ1)/n1 + (2-γ2)/n2] = 3σ²/n1 -> n1 = ceil(3*(1.96+0.8416)²/0.25) = ceil(94.19) = 95/arm (Total N = 190)",
+		inputs: {
+			adaptiveTrialType: "smart_two_stage_dtr",
+			standardizedEffectD: .5,
+			stage1ResponseRate1: .5,
+			stage1ResponseRate2: .5,
+			alpha: .05,
+			power: .8,
+			dropoutRate: 0
+		},
+		expectedMetric: "n1",
+		expectedValue: 95,
+		tolerance: 0
+	},
+	{
+		id: "bench-liao-2016-mrt-heartsteps",
+		procedureId: "smart-mrt-adaptive-design",
+		titleEn: "mHealth Micro-Randomized Trial Small-Sample F-Test — Liao et al. (2016) HeartSteps (T = 210, τ = 0.75, p = 0.40, d_prox = 0.08)",
+		titleZh: "数字医疗微随机试验 MRT 小样本非中心 F 检验 (Liao et al. 2016 Stat Med HeartSteps: T=210, τ=0.75, p=0.40, d=0.08 -> N = 35)",
+		citation: "Liao, Klasnja, Tewari & Murphy (2016), Stat Med 35(12):1944-1971 Section 4 & 7: non-central F(1, N-2, λ = N*210*0.75*0.24*0.0064 = 0.24192*N): N=34 gives 0.7959, exact N=35 gives 0.8063",
+		inputs: {
+			adaptiveTrialType: "mrt_proximal_excursion",
+			standardizedEffectD: .08,
+			decisionPointsT: 210,
+			availabilityTau: .75,
+			randomizationProbP: .4,
+			trendDegreesQ: 1,
+			alpha: .05,
+			power: .8,
+			dropoutRate: 0
+		},
+		expectedMetric: "totalN",
+		expectedValue: 35,
+		tolerance: 0
+	},
+	{
+		id: "bench-lin-1989-ccc-fisherz",
+		procedureId: "ccc-and-mrmc-diagnostic",
+		titleEn: "Lin's Concordance Correlation Coefficient Exact Fisher-Z Formula — Lin (1989, 1992) (ρ_c0 = 0.85 vs ρ_c1 = 0.92, One-Sided α = 0.05, Power = 80%)",
+		titleZh: "Lin (1989, 1992) 一致性相关系数 CCC Fisher-Z 精确样本量 (ρ_c0=0.85 vs ρ_c1=0.92, 单侧 α=0.05, Power=80% -> N = 58)",
+		citation: "Lin (1989), Biometrics 45(1):255-268 Theorem 1 & Lin (1992), Biometrics 48:599-604: at u=0, v=1 (Cb=1), n = 2 + ceil([(1.64485 + 0.84162)/(atanh(0.92) - atanh(0.85))]²) = 2 + ceil(55.814) = 58",
+		inputs: {
+			studyModality: "lin_ccc_assay",
+			nullBenchmark0: .85,
+			expectedMetric1: .92,
+			locationShiftU: 0,
+			scaleShiftV: 1,
+			alpha: .05,
+			power: .8,
+			dropoutRate: 0
+		},
+		expectedMetric: "totalN",
+		expectedValue: 58,
+		tolerance: 0
 	}
 ];
 var BENCHMARKED_ENGINE_COUNT = new Set(LITERATURE_BENCHMARKS.map((b) => b.procedureId)).size;
@@ -16594,7 +23769,7 @@ function getEngineBenchmarkEvidence(procedureId) {
 	const cases = LITERATURE_BENCHMARKS.filter((b) => b.procedureId === procedureId);
 	if (cases.length === 0) return {
 		tier: "exported_script_crosscheck",
-		tierSummary: "Covered by automated 55-engine regression tests and self-contained R/Bioconductor & Python (SciPy) verification scripts.",
+		tierSummary: "Covered by automated 70-engine regression tests and self-contained R/Bioconductor & Python (SciPy) verification scripts.",
 		benchmarkCases: []
 	};
 	const hasLiveSoftware = cases.some((c) => LIVE_EXECUTED_R_BENCHMARK_IDS.has(c.id));
@@ -16681,19 +23856,31 @@ function resolveAndValidateParameters(proc, solveTarget, rawParams, presetId) {
 		...cleanedOverrides
 	};
 }
-function buildMethodologicalAdvisories(proc, mergedParams, rowCount) {
+function buildMethodologicalAdvisories(proc, mergedParams, rows) {
 	const advisories = [];
 	const alphaNum = Number(mergedParams.alpha);
+	const rowCount = rows.length;
 	if (proc.id === "scrnaseq-pseudobulk-design") advisories.push("Replication unit reminder: n1 and n2 represent independent biological donors per group (donor-level pseudobulk aggregation), never individual cells, avoiding single-cell pseudoreplication.");
+	if (proc.id === "spatial-scopit-fov-design" && mergedParams.designMode === "spatial_fov_roi") advisories.push("Spatial replication reminder: in multi-specimen spatial transcriptomics/proteomics, n1 and n2 represent independent biological specimens/patients per group, while fovsPerSpecimen captures within-tissue spatial patchiness.");
 	if (proc.id === "rnaseq-nb-de" && mergedParams.testScale === "hart_single" && Number.isFinite(alphaNum) && alphaNum >= .01) advisories.push("Multiple-testing reminder: testScale=\"hart_single\" evaluates an unadjusted single-feature score test (Bioconductor RNASeqPower::rnapower). For transcriptome-wide differential expression across thousands of genes, consider testScale=\"nb_bh_fdr\" to control Benjamini-Hochberg FDR.");
 	if (proc.id === "gwas-association-power" && Number.isFinite(alphaNum) && alphaNum > 1e-5) advisories.push(`GWAS significance reminder: alpha=${alphaNum} exceeds genome-wide significance (5e-8). Use alpha=5e-8 for discovery GWAS unless evaluating a pre-specified candidate variant replication.`);
+	if (proc.id === "ewas-methylation-power" && Number.isFinite(alphaNum) && alphaNum > 1e-4) advisories.push(`EWAS array significance reminder: alpha=${alphaNum} is nominal; epigenome-wide scans typically require alpha=9e-8 for Illumina EPIC/EPICv2 (~850k-935k CpGs, Mansell et al. 2019) or alpha=2.4e-7 for 450K.`);
 	if (proc.id === "rare-variant-burden-skat" && Number.isFinite(alphaNum) && alphaNum > 1e-4) advisories.push(`Exome-wide threshold reminder: alpha=${alphaNum} is nominal; exome-wide gene-region burden/SKAT scans across ~20,000 protein-coding genes typically use alpha=2.5e-6.`);
+	if (proc.id === "prediction-model-riley" && String(mergedParams.modelStage ?? "").includes("development")) advisories.push("Riley pmsampsize df reminder: candidateParamsP must count total candidate predictor degrees of freedom (every spline/polynomial term, multi-level categorical dummy variable, and pre-specified interaction)—not just the number of raw clinical variables.");
+	if (proc.id === "ccc-and-mrmc-diagnostic" && mergedParams.studyModality === "mrmc_obuchowski_roc") {
+		const ceilingHit = rows.find((r) => {
+			const maxInf = Number(r.extraMetrics?.maxPowerInfiniteCasesAtJ);
+			return Number.isFinite(maxInf) && maxInf < r.targetPower;
+		});
+		if (ceilingHit) advisories.push(`MRMC reader ceiling warning: at numReadersJ=${mergedParams.numReadersJ}, inter-reader variability caps asymptotic power at maxPowerInfiniteCasesAtJ=${ceilingHit.extraMetrics?.maxPowerInfiniteCasesAtJ} even with infinite cases (N -> infinity). Increase numReadersJ (e.g. 6, 8, or 10 readers) to achieve target power.`);
+	}
 	if ((mergedParams.hypothesis === "non_inferiority" || mergedParams.hypothesis === "superiority_margin") && Number.isFinite(alphaNum) && alphaNum > .025) advisories.push(`Regulatory convention note: non-inferiority and superiority-by-margin designs typically use one-sided alpha=0.025 (matching a two-sided 95% CI) per ICH E9; current alpha=${alphaNum}.`);
 	if ((proc.id === "crossover-2x2-be" || proc.id === "higher-order-crossover" && mergedParams.hypothesis === "equivalence_be") && Number.isFinite(alphaNum) && Math.abs(alphaNum - .05) > 1e-6) advisories.push(`Bioequivalence TOST note: standard regulatory 80%–125% PK bioequivalence (90% confidence interval) corresponds to one-sided alpha=0.05 in each of the two one-sided tests; current alpha=${alphaNum}.`);
 	if (rowCount === 1) {
 		const presentKey = [
 			"cvBio1",
 			"cvDonorBio",
+			"sdBioLog2",
 			"cvWithin",
 			"icc",
 			"sd1",
@@ -16704,7 +23891,7 @@ function buildMethodologicalAdvisories(proc, mergedParams, rowCount) {
 	return advisories;
 }
 function paretoSearchProcedures(args) {
-	const maxItems = Math.min(55, Math.max(1, Math.round(Number(args.limit) || 15)));
+	const maxItems = Math.min(70, Math.max(1, Math.round(Number(args.limit) || 15)));
 	if (args.procedureId) {
 		const proc = resolveProcedureOrThrow(args.procedureId);
 		const domainId = PROCEDURE_DOMAIN_MAP[proc.id];
@@ -16904,7 +24091,7 @@ function paretoEvaluateDesign(args) {
 			monteCarloCheck
 		};
 	});
-	const advisories = [...output.warningsEn, ...buildMethodologicalAdvisories(proc, mergedParams, rowsWithOptionalMc.length)];
+	const advisories = [...output.warningsEn, ...buildMethodologicalAdvisories(proc, mergedParams, rowsWithOptionalMc)];
 	return {
 		version: APP_VERSION,
 		procedureId: proc.id,
@@ -17023,7 +24210,7 @@ var PARETO_MCP_TOOLS = [
 	{
 		name: "pareto_search_procedures",
 		title: "Search PARETO Statistical Engines & Presets",
-		description: "Search PARETO across 11 methodology domains, 55 deterministic statistical engines, and 296 study-design presets (covering bulk RNA-seq RNASeqPower/BH-FDR, multi-donor scRNA-seq pseudobulk scPower, GWAS LD trend/QTL, WES/WGS rare-variant Burden & SKAT, Mendelian Randomization, microbiome PERMANOVA/Dirichlet-Multinomial, and 48 clinical biostatistics engines). Provide procedureId to inspect exact parameter keys, valid min/max bounds, enum options, and benchmark verification tier before calling pareto_evaluate_design.",
+		description: "Search PARETO across 11 methodology domains, 70 deterministic statistical engines, and 390 study-design presets (covering bulk RNA-seq RNASeqPower/BH-FDR, multi-donor scRNA-seq pseudobulk scPower, MSstats/TMT proteomics, SCOPIT spatial omics, EPICv2/450K EWAS, GCTA-GREML/PRS, MAGeCK CRISPR/Perturb-seq, GWAS LD trend/QTL, WES/WGS rare-variant Burden & SKAT, Mendelian Randomization, microbiome PERMANOVA/Dirichlet-Multinomial, and 58 clinical biostatistics engines). Provide procedureId to inspect exact parameter keys, valid min/max bounds, enum options, and benchmark verification tier before calling pareto_evaluate_design.",
 		annotations: {
 			readOnlyHint: true,
 			destructiveHint: false,
@@ -17036,11 +24223,11 @@ var PARETO_MCP_TOOLS = [
 			properties: {
 				query: {
 					type: "string",
-					description: "Keyword query (e.g. \"RNA-seq\", \"scPower\", \"GWAS\", \"SKAT\", \"Mendelian randomization\", \"PERMANOVA\", \"TOST\", \"logrank\", \"non-inferiority\")."
+					description: "Keyword query (e.g. \"RNA-seq\", \"scPower\", \"MSstats\", \"SCOPIT\", \"EWAS\", \"Riley\", \"Simon\", \"Fine-Gray\", \"RMST\", \"TOST\")."
 				},
 				procedureId: {
 					type: "string",
-					description: "Exact procedureId (e.g. \"rnaseq-nb-de\", \"scrnaseq-pseudobulk-design\", \"gwas-association-power\", \"crossover-2x2-be\") to inspect full parameter schema and presets."
+					description: "Exact procedureId (e.g. \"rnaseq-nb-de\", \"msstats-proteomics-design\", \"prediction-model-riley\", \"simon-two-stage-phase2\") to inspect full parameter schema and presets."
 				},
 				domainId: {
 					type: "string",
@@ -17061,7 +24248,7 @@ var PARETO_MCP_TOOLS = [
 				limit: {
 					type: "integer",
 					minimum: 1,
-					maximum: 55,
+					maximum: 70,
 					description: "Maximum number of engines/presets to return (default: 15)."
 				}
 			}
@@ -17070,7 +24257,7 @@ var PARETO_MCP_TOOLS = [
 	{
 		name: "pareto_evaluate_design",
 		title: "Evaluate Power, Sample Size, or MDES Grid",
-		description: "Execute PARETO deterministic IEEE-754 sample-size, statistical power, or minimum detectable effect-size (MDES) calculations for any of the 55 engines. Supports multi-parameter Cartesian sensitivity grids (e.g. readDepth=\"20, 50\", cvBio1=\"0.3, 0.4, 0.5\", alpha=\"5e-8, 2.5e-6\") and optional 10,000x WebAssembly/deterministic Monte Carlo cross-checks on Bulk RNA-Seq NB, Two-Sample Welch t, and Normality engines. Strictly validates all parameter keys and bounds.",
+		description: "Execute PARETO deterministic IEEE-754 sample-size, statistical power, or minimum detectable effect-size (MDES) calculations for any of the 70 engines. Supports multi-parameter Cartesian sensitivity grids (e.g. readDepth=\"20, 50\", cvBio1=\"0.3, 0.4, 0.5\", alpha=\"5e-8, 9e-8, 2.5e-6\") and optional 10,000x WebAssembly/deterministic Monte Carlo cross-checks on Bulk RNA-Seq NB, Two-Sample Welch t, and Normality engines. Strictly validates all parameter keys and bounds.",
 		annotations: {
 			readOnlyHint: true,
 			destructiveHint: false,
@@ -17322,7 +24509,7 @@ function handleSingleMcpJsonRpc(req) {
 						name: PARETO_MCP_SERVER_NAME,
 						version: APP_VERSION
 					},
-					instructions: "PARETO deterministic power, sample-size, and resource evaluation server (11 domains, 55 engines, 296 presets). Always inspect unfamiliar procedures with pareto_search_procedures first, run sensitivity grids via pareto_evaluate_design when nuisance parameters (CV, ICC, SD, MAF) are uncertain, and export R/Bioconductor & Python verification scripts via pareto_export_verification. " + PARETO_NOTICE
+					instructions: "PARETO deterministic power, sample-size, and resource evaluation server (11 domains, 70 engines, 390 presets). Always inspect unfamiliar procedures with pareto_search_procedures first, run sensitivity grids via pareto_evaluate_design when nuisance parameters (CV, ICC, SD, MAF) are uncertain, and export R/Bioconductor & Python verification scripts via pareto_export_verification. " + PARETO_NOTICE
 				}
 			};
 		}
@@ -17366,14 +24553,14 @@ function handleSingleMcpJsonRpc(req) {
 			result: { resources: [
 				{
 					uri: "pareto://catalog/domains",
-					name: "PARETO 11-Domain & 55-Engine Catalog Summary",
-					description: "Complete list of the 11 orthogonal methodology domains, 55 statistical engines, and benchmark verification tiers.",
+					name: "PARETO 11-Domain & 70-Engine Catalog Summary",
+					description: "Complete list of the 11 orthogonal methodology domains, 70 statistical engines, and benchmark verification tiers.",
 					mimeType: "application/json"
 				},
 				{
 					uri: "pareto://validation/benchmarks",
-					name: "PARETO 30-Case Stratified Benchmark Suite Results",
-					description: "Live execution of all 30 stratified benchmarks (9 verified against live-executed R package outputs + 21 against published values and analytical formulas).",
+					name: "PARETO 50-Case Stratified Benchmark Suite Results",
+					description: "Live execution of all 50 stratified benchmarks (9 verified against live-executed R package outputs + 41 against published values and analytical formulas).",
 					mimeType: "application/json"
 				},
 				{
@@ -17623,14 +24810,14 @@ License: ${PARETO_LICENSE_SPDX} (free for academic & noncommercial research)
 
 USAGE:
   node mcp/pareto-mcp.mjs [mcp]                          Start MCP Stdio JSON-RPC 2.0 server
-  node mcp/pareto-mcp.mjs search [options]               Search 11 domains, 55 engines & 296 presets
+  node mcp/pareto-mcp.mjs search [options]               Search 11 domains, 70 engines & 390 presets
   node mcp/pareto-mcp.mjs evaluate --procedure <id> ...  Solve sample size, power, or MDES grids
   node mcp/pareto-mcp.mjs verify --procedure <id> ...    Export draft statement + R & Python scripts
   node mcp/pareto-mcp.mjs toolbox --mode <mode> ...      Effect-size converter, block randomization, NL parser
-  node mcp/pareto-mcp.mjs benchmarks                     Run all 30 stratified literature/software benchmarks
+  node mcp/pareto-mcp.mjs benchmarks                     Run all 50 stratified literature/software benchmarks
 
 SEARCH OPTIONS:
-  --query <text>          Keyword filter (e.g. "RNA-seq", "scPower", "GWAS", "SKAT", "TOST")
+  --query <text>          Keyword filter (e.g. "RNA-seq", "MSstats", "SCOPIT", "EWAS", "Riley", "Simon")
   --procedure <id>        Inspect full parameter schema & bounds for one procedureId
   --domain <domainId>     Filter by methodology domain ID
   --hypothesis <type>     all | inequality | non_inferiority | equivalence | superiority | estimation

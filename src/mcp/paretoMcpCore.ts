@@ -98,7 +98,7 @@ export function getEngineBenchmarkEvidence(procedureId: string): EngineBenchmark
     return {
       tier: 'exported_script_crosscheck',
       tierSummary:
-        'Covered by automated 55-engine regression tests and self-contained R/Bioconductor & Python (SciPy) verification scripts.',
+        'Covered by automated 70-engine regression tests and self-contained R/Bioconductor & Python (SciPy) verification scripts.',
       benchmarkCases: [],
     };
   }
@@ -282,14 +282,24 @@ function resolveAndValidateParameters(
 function buildMethodologicalAdvisories(
   proc: ProcedureDefinition,
   mergedParams: Record<string, number | string>,
-  rowCount: number
+  rows: Array<{
+    targetPower: number;
+    extraMetrics?: Record<string, number | string | undefined>;
+  }>
 ): string[] {
   const advisories: string[] = [];
   const alphaNum = Number(mergedParams.alpha);
+  const rowCount = rows.length;
 
   if (proc.id === 'scrnaseq-pseudobulk-design') {
     advisories.push(
       'Replication unit reminder: n1 and n2 represent independent biological donors per group (donor-level pseudobulk aggregation), never individual cells, avoiding single-cell pseudoreplication.'
+    );
+  }
+
+  if (proc.id === 'spatial-scopit-fov-design' && mergedParams.designMode === 'spatial_fov_roi') {
+    advisories.push(
+      'Spatial replication reminder: in multi-specimen spatial transcriptomics/proteomics, n1 and n2 represent independent biological specimens/patients per group, while fovsPerSpecimen captures within-tissue spatial patchiness.'
     );
   }
 
@@ -315,6 +325,16 @@ function buildMethodologicalAdvisories(
   }
 
   if (
+    proc.id === 'ewas-methylation-power' &&
+    Number.isFinite(alphaNum) &&
+    alphaNum > 1e-4
+  ) {
+    advisories.push(
+      `EWAS array significance reminder: alpha=${alphaNum} is nominal; epigenome-wide scans typically require alpha=9e-8 for Illumina EPIC/EPICv2 (~850k-935k CpGs, Mansell et al. 2019) or alpha=2.4e-7 for 450K.`
+    );
+  }
+
+  if (
     proc.id === 'rare-variant-burden-skat' &&
     Number.isFinite(alphaNum) &&
     alphaNum > 1e-4
@@ -322,6 +342,30 @@ function buildMethodologicalAdvisories(
     advisories.push(
       `Exome-wide threshold reminder: alpha=${alphaNum} is nominal; exome-wide gene-region burden/SKAT scans across ~20,000 protein-coding genes typically use alpha=2.5e-6.`
     );
+  }
+
+  if (
+    proc.id === 'prediction-model-riley' &&
+    String(mergedParams.modelStage ?? '').includes('development')
+  ) {
+    advisories.push(
+      'Riley pmsampsize df reminder: candidateParamsP must count total candidate predictor degrees of freedom (every spline/polynomial term, multi-level categorical dummy variable, and pre-specified interaction)—not just the number of raw clinical variables.'
+    );
+  }
+
+  if (
+    proc.id === 'ccc-and-mrmc-diagnostic' &&
+    mergedParams.studyModality === 'mrmc_obuchowski_roc'
+  ) {
+    const ceilingHit = rows.find((r) => {
+      const maxInf = Number(r.extraMetrics?.maxPowerInfiniteCasesAtJ);
+      return Number.isFinite(maxInf) && maxInf < r.targetPower;
+    });
+    if (ceilingHit) {
+      advisories.push(
+        `MRMC reader ceiling warning: at numReadersJ=${mergedParams.numReadersJ}, inter-reader variability caps asymptotic power at maxPowerInfiniteCasesAtJ=${ceilingHit.extraMetrics?.maxPowerInfiniteCasesAtJ} even with infinite cases (N -> infinity). Increase numReadersJ (e.g. 6, 8, or 10 readers) to achieve target power.`
+      );
+    }
   }
 
   if (
@@ -351,6 +395,7 @@ function buildMethodologicalAdvisories(
     const highUncertaintyKeys = [
       'cvBio1',
       'cvDonorBio',
+      'sdBioLog2',
       'cvWithin',
       'icc',
       'sd1',
@@ -378,7 +423,7 @@ export function paretoSearchProcedures(args: {
   procedureId?: string;
   limit?: number;
 }) {
-  const maxItems = Math.min(55, Math.max(1, Math.round(Number(args.limit) || 15)));
+  const maxItems = Math.min(70, Math.max(1, Math.round(Number(args.limit) || 15)));
 
   if (args.procedureId) {
     const proc = resolveProcedureOrThrow(args.procedureId);
@@ -665,7 +710,7 @@ export function paretoEvaluateDesign(args: {
 
   const advisories = [
     ...output.warningsEn,
-    ...buildMethodologicalAdvisories(proc, mergedParams, rowsWithOptionalMc.length),
+    ...buildMethodologicalAdvisories(proc, mergedParams, rowsWithOptionalMc),
   ];
 
   return {
@@ -852,7 +897,7 @@ export const PARETO_MCP_TOOLS = [
     name: 'pareto_search_procedures',
     title: 'Search PARETO Statistical Engines & Presets',
     description:
-      'Search PARETO across 11 methodology domains, 55 deterministic statistical engines, and 296 study-design presets (covering bulk RNA-seq RNASeqPower/BH-FDR, multi-donor scRNA-seq pseudobulk scPower, GWAS LD trend/QTL, WES/WGS rare-variant Burden & SKAT, Mendelian Randomization, microbiome PERMANOVA/Dirichlet-Multinomial, and 48 clinical biostatistics engines). Provide procedureId to inspect exact parameter keys, valid min/max bounds, enum options, and benchmark verification tier before calling pareto_evaluate_design.',
+      'Search PARETO across 11 methodology domains, 70 deterministic statistical engines, and 390 study-design presets (covering bulk RNA-seq RNASeqPower/BH-FDR, multi-donor scRNA-seq pseudobulk scPower, MSstats/TMT proteomics, SCOPIT spatial omics, EPICv2/450K EWAS, GCTA-GREML/PRS, MAGeCK CRISPR/Perturb-seq, GWAS LD trend/QTL, WES/WGS rare-variant Burden & SKAT, Mendelian Randomization, microbiome PERMANOVA/Dirichlet-Multinomial, and 58 clinical biostatistics engines). Provide procedureId to inspect exact parameter keys, valid min/max bounds, enum options, and benchmark verification tier before calling pareto_evaluate_design.',
     annotations: {
       readOnlyHint: true,
       destructiveHint: false,
@@ -866,12 +911,12 @@ export const PARETO_MCP_TOOLS = [
         query: {
           type: 'string',
           description:
-            'Keyword query (e.g. "RNA-seq", "scPower", "GWAS", "SKAT", "Mendelian randomization", "PERMANOVA", "TOST", "logrank", "non-inferiority").',
+            'Keyword query (e.g. "RNA-seq", "scPower", "MSstats", "SCOPIT", "EWAS", "Riley", "Simon", "Fine-Gray", "RMST", "TOST").',
         },
         procedureId: {
           type: 'string',
           description:
-            'Exact procedureId (e.g. "rnaseq-nb-de", "scrnaseq-pseudobulk-design", "gwas-association-power", "crossover-2x2-be") to inspect full parameter schema and presets.',
+            'Exact procedureId (e.g. "rnaseq-nb-de", "msstats-proteomics-design", "prediction-model-riley", "simon-two-stage-phase2") to inspect full parameter schema and presets.',
         },
         domainId: {
           type: 'string',
@@ -893,7 +938,7 @@ export const PARETO_MCP_TOOLS = [
         limit: {
           type: 'integer',
           minimum: 1,
-          maximum: 55,
+          maximum: 70,
           description: 'Maximum number of engines/presets to return (default: 15).',
         },
       },
@@ -903,7 +948,7 @@ export const PARETO_MCP_TOOLS = [
     name: 'pareto_evaluate_design',
     title: 'Evaluate Power, Sample Size, or MDES Grid',
     description:
-      'Execute PARETO deterministic IEEE-754 sample-size, statistical power, or minimum detectable effect-size (MDES) calculations for any of the 55 engines. Supports multi-parameter Cartesian sensitivity grids (e.g. readDepth="20, 50", cvBio1="0.3, 0.4, 0.5", alpha="5e-8, 2.5e-6") and optional 10,000x WebAssembly/deterministic Monte Carlo cross-checks on Bulk RNA-Seq NB, Two-Sample Welch t, and Normality engines. Strictly validates all parameter keys and bounds.',
+      'Execute PARETO deterministic IEEE-754 sample-size, statistical power, or minimum detectable effect-size (MDES) calculations for any of the 70 engines. Supports multi-parameter Cartesian sensitivity grids (e.g. readDepth="20, 50", cvBio1="0.3, 0.4, 0.5", alpha="5e-8, 9e-8, 2.5e-6") and optional 10,000x WebAssembly/deterministic Monte Carlo cross-checks on Bulk RNA-Seq NB, Two-Sample Welch t, and Normality engines. Strictly validates all parameter keys and bounds.',
     annotations: {
       readOnlyHint: true,
       destructiveHint: false,
@@ -1192,7 +1237,7 @@ export function handleSingleMcpJsonRpc(
             version: APP_VERSION,
           },
           instructions:
-            'PARETO deterministic power, sample-size, and resource evaluation server (11 domains, 55 engines, 296 presets). Always inspect unfamiliar procedures with pareto_search_procedures first, run sensitivity grids via pareto_evaluate_design when nuisance parameters (CV, ICC, SD, MAF) are uncertain, and export R/Bioconductor & Python verification scripts via pareto_export_verification. ' +
+            'PARETO deterministic power, sample-size, and resource evaluation server (11 domains, 70 engines, 390 presets). Always inspect unfamiliar procedures with pareto_search_procedures first, run sensitivity grids via pareto_evaluate_design when nuisance parameters (CV, ICC, SD, MAF) are uncertain, and export R/Bioconductor & Python verification scripts via pareto_export_verification. ' +
             PARETO_NOTICE,
         },
       };
@@ -1245,16 +1290,16 @@ export function handleSingleMcpJsonRpc(
           resources: [
             {
               uri: 'pareto://catalog/domains',
-              name: 'PARETO 11-Domain & 55-Engine Catalog Summary',
+              name: 'PARETO 11-Domain & 70-Engine Catalog Summary',
               description:
-                'Complete list of the 11 orthogonal methodology domains, 55 statistical engines, and benchmark verification tiers.',
+                'Complete list of the 11 orthogonal methodology domains, 70 statistical engines, and benchmark verification tiers.',
               mimeType: 'application/json',
             },
             {
               uri: 'pareto://validation/benchmarks',
-              name: 'PARETO 30-Case Stratified Benchmark Suite Results',
+              name: 'PARETO 50-Case Stratified Benchmark Suite Results',
               description:
-                'Live execution of all 30 stratified benchmarks (9 verified against live-executed R package outputs + 21 against published values and analytical formulas).',
+                'Live execution of all 50 stratified benchmarks (9 verified against live-executed R package outputs + 41 against published values and analytical formulas).',
               mimeType: 'application/json',
             },
             {

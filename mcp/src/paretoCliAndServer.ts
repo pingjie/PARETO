@@ -144,14 +144,14 @@ License: ${PARETO_LICENSE_SPDX} (free for academic & noncommercial research)
 
 USAGE:
   node mcp/pareto-mcp.mjs [mcp]                          Start MCP Stdio JSON-RPC 2.0 server
-  node mcp/pareto-mcp.mjs search [options]               Search 11 domains, 55 engines & 296 presets
+  node mcp/pareto-mcp.mjs search [options]               Search 11 domains, 70 engines & 390 presets
   node mcp/pareto-mcp.mjs evaluate --procedure <id> ...  Solve sample size, power, or MDES grids
   node mcp/pareto-mcp.mjs verify --procedure <id> ...    Export draft statement + R & Python scripts
   node mcp/pareto-mcp.mjs toolbox --mode <mode> ...      Effect-size converter, block randomization, NL parser
-  node mcp/pareto-mcp.mjs benchmarks                     Run all 30 stratified literature/software benchmarks
+  node mcp/pareto-mcp.mjs benchmarks                     Run all 50 stratified literature/software benchmarks
 
 SEARCH OPTIONS:
-  --query <text>          Keyword filter (e.g. "RNA-seq", "scPower", "GWAS", "SKAT", "TOST")
+  --query <text>          Keyword filter (e.g. "RNA-seq", "MSstats", "SCOPIT", "EWAS", "Riley", "Simon")
   --procedure <id>        Inspect full parameter schema & bounds for one procedureId
   --domain <domainId>     Filter by methodology domain ID
   --hypothesis <type>     all | inequality | non_inferiority | equivalence | superiority | estimation

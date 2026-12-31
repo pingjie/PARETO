@@ -462,8 +462,8 @@ export function TutorialHelpModal({
                       {localizeText('Select Engine or Preset:', '选择统计引擎或场景预设：', lang)}
                     </strong>{' '}
                     {localizeText(
-                      'Browse the 55 Core Engines list or switch to the 11 Method Domains tab (296 presets) and filter by hypothesis type (Inequality, Non-Inferiority, Equivalence/TOST, Precision/CI) or keyword.',
-                      '在左侧「核心引擎 (55)」或「11 大方法域目录 (296 预设)」中按假设检验类型（差异性、非劣效、等效性 TOST、置信区间）或关键词检索目标设计。',
+                      `Browse the ${ALL_PROCEDURES.length} Core Engines list or switch to the ${METHOD_DOMAINS.length} Method Domains tab (${DESIGN_PRESETS.length} presets) and filter by hypothesis type (Inequality, Non-Inferiority, Equivalence/TOST, Precision/CI) or keyword.`,
+                      `在左侧「核心引擎 (${ALL_PROCEDURES.length})」或「${METHOD_DOMAINS.length} 大方法域目录 (${DESIGN_PRESETS.length} 预设)」中按假设检验类型（差异性、非劣效、等效性 TOST、置信区间）或关键词检索目标设计。`,
                       lang
                     )}
                   </li>
@@ -511,7 +511,7 @@ export function TutorialHelpModal({
                 <pre className="code-block" style={{ margin: 0 }}>
                   <code>{`• Comma-separated values:      0.80, 0.85, 0.90
 • Range step syntax:           10 to 50 by 10      (or 0.2:0.8:0.2)
-• Scientific α thresholds:     5e-8, 2.5e-6, 0.05  (GWAS / Exome SKAT / Nominal)`}</code>
+• Scientific α thresholds:     5e-8, 9e-8, 2.5e-6  (GWAS / EPICv2 EWAS / Exome SKAT)`}</code>
                 </pre>
               </div>
 
@@ -525,8 +525,8 @@ export function TutorialHelpModal({
                 </h2>
                 <p style={{ margin: 0 }}>
                   {localizeText(
-                    'All 55 statistical engines and the 32 KB zero-dependency Rust/WebAssembly simulation kernel execute 100% locally in standard IEEE-754 double precision across desktop and mobile Chrome, Firefox, Safari, and Edge without sending study parameters to any backend server. The optional AI Study Copilot only suggests candidate engine IDs and input fields—it never computes, alters, or overrides any sample size or power number, and its default offline rule parser works in every browser with zero downloads.',
-                    '全部 55 个确定性统计数学引擎与 32 KB 零依赖 Rust/WebAssembly 模拟内核均在标准浏览器本地以 IEEE-754 双精度浮点执行，全面兼容 Chrome、Firefox、Safari 与 Edge，不向任何后台服务器上传研究参数。可选的「AI 统计设计助手」仅负责将自然语言映射为候选模块与参数建议，绝不参与或篡改任何样本量与把握度数值计算，且默认内置规则引擎在所有浏览器中零下载即开即用。',
+                    `All ${ALL_PROCEDURES.length} statistical engines and the 32 KB zero-dependency Rust/WebAssembly simulation kernel execute 100% locally in standard IEEE-754 double precision across desktop and mobile Chrome, Firefox, Safari, and Edge without sending study parameters to any backend server. The optional AI Study Copilot only suggests candidate engine IDs and input fields—it never computes, alters, or overrides any sample size or power number, and its default offline rule parser works in every browser with zero downloads.`,
+                    `全部 ${ALL_PROCEDURES.length} 个确定性统计数学引擎与 32 KB 零依赖 Rust/WebAssembly 模拟内核均在标准浏览器本地以 IEEE-754 双精度浮点执行，全面兼容 Chrome、Firefox、Safari 与 Edge，不向任何后台服务器上传研究参数。可选的「AI 统计设计助手」仅负责将自然语言映射为候选模块与参数建议，绝不参与或篡改任何样本量与把握度数值计算，且默认内置规则引擎在所有浏览器中零下载即开即用。`,
                     lang
                   )}
                 </p>
