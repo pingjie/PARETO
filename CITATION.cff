@@ -1,0 +1,39 @@
+cff-version: 1.2.0
+message: "If you use PARETO in your research, please cite it as below."
+title: "PARETO: Power And Resource Evaluation for Trials and Omics"
+abstract: >-
+  PARETO (Power And Resource Evaluation for Trials and Omics) provides
+  AI-assisted power and sample-size evaluation for trials and omics research
+  across 11 methodology domains, 55 deterministic statistical engines, and 296
+  parameterized study-design presets—spanning bulk RNA-seq Negative Binomial
+  counts (RNASeqPower & BH-FDR), multi-donor single-cell RNA-seq pseudobulk and
+  iso-budget optimization (scPower), GWAS linkage-disequilibrium trend and QTL
+  models, sequencing rare-variant Burden and SKAT tests, Mendelian
+  Randomization, microbiome PERMANOVA and Dirichlet-Multinomial designs, and
+  clinical biostatistics—backed by an IEEE-754 TypeScript mathematical kernel,
+  a Rust/WebAssembly Monte Carlo accelerator, 30 live literature and
+  Bioconductor benchmarks, interactive tutorials, and reproducible R and Python
+  verification scripts. Free for noncommercial and academic use under the
+  PolyForm Noncommercial License 1.0.0; commercial use requires a separate
+  written license.
+authors:
+  - family-names: "Ping"
+    given-names: "Jie"
+    email: "kai@pjseq.com"
+repository-code: "https://github.com/pingjie/PARETO"
+url: "https://pingjie.github.io/PARETO/"
+license: "PolyForm-Noncommercial-1.0.0"
+license-url: "https://github.com/pingjie/PARETO/blob/main/LICENSE"
+version: "0.1.0"
+date-released: "2026-12-31"
+# doi: "10.5281/zenodo.XXXXXXX"
+keywords:
+  - bioinformatics
+  - sample size
+  - statistical power
+  - RNA-seq
+  - single-cell RNA-seq
+  - GWAS
+  - Mendelian randomization
+  - clinical trials
+  - biostatistics

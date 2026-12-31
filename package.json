@@ -1,0 +1,40 @@
+{
+  "name": "pareto",
+  "private": false,
+  "version": "0.1.0",
+  "description": "PARETO — Power And Resource Evaluation for Trials and Omics: AI-assisted power and sample-size evaluation for trials and omics research (free for noncommercial use)",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "author": "Jie Ping <kai@pjseq.com>",
+  "homepage": "https://pingjie.github.io/PARETO/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/pingjie/PARETO.git"
+  },
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "lint": "oxlint",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@mlc-ai/web-llm": "^0.2.89",
+    "katex": "^0.19.6",
+    "lucide-react": "^1.96.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/katex": "^0.16.8",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "oxlint": "^1.98.0",
+    "typescript": "~7.1.2",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,1337 @@
+/* ==========================================================================
+   PARETO — Material Design 3 (M3 / Google Blue Tonal System) Design Tokens
+   Follows Modern Web Guidance (light-dark(), forced-colors, @starting-style,
+   WCAG 1.4.3 / 1.4.11 contrast, and compositor-friendly natural interactions)
+   ========================================================================== */
+
+:root {
+  /* Material 3 Light Palette (Google Blue & Clinical Slate-Teal, zero purple) */
+  --m3-primary-light: #0b57d0;
+  --m3-on-primary-light: #ffffff;
+  --m3-primary-container-light: #d3e3fd;
+  --m3-on-primary-container-light: #041e49;
+
+  --m3-secondary-light: #00639b;
+  --m3-on-secondary-light: #ffffff;
+  --m3-secondary-container-light: #c2e7ff;
+  --m3-on-secondary-container-light: #001d35;
+
+  --m3-tertiary-light: #146c2e;
+  --m3-tertiary-container-light: #c4eed0;
+  --m3-on-tertiary-container-light: #072711;
+
+  --m3-warning-light: #8c4a00;
+  --m3-warning-container-light: #ffdcbe;
+  --m3-on-warning-container-light: #2c1600;
+
+  --m3-error-light: #b3261e;
+  --m3-surface-light: #ffffff;
+  --m3-surface-low-light: #f8fafd;
+  --m3-surface-container-light: #f0f4f9;
+  --m3-surface-high-light: #e9eef6;
+  --m3-surface-highest-light: #dde3ea;
+
+  --m3-on-surface-light: #1f1f1f;
+  --m3-on-surface-variant-light: #444746;
+  --m3-outline-light: #747775;
+  --m3-outline-variant-light: #c4c7c5;
+
+  /* Material 3 Dark Palette (Tonal Sapphire & Slate, zero purple-on-dark) */
+  --m3-primary-dark: #a8c7fa;
+  --m3-on-primary-dark: #062e6f;
+  --m3-primary-container-dark: #0842a0;
+  --m3-on-primary-container-dark: #d3e3fd;
+
+  --m3-secondary-dark: #7fcfff;
+  --m3-on-secondary-dark: #003355;
+  --m3-secondary-container-dark: #004a77;
+  --m3-on-secondary-container-dark: #c2e7ff;
+
+  --m3-tertiary-dark: #6dd58c;
+  --m3-tertiary-container-dark: #0f5223;
+  --m3-on-tertiary-container-dark: #c4eed0;
+
+  --m3-warning-dark: #ffb870;
+  --m3-warning-container-dark: #693600;
+  --m3-on-warning-container-dark: #ffdcbe;
+
+  --m3-error-dark: #f2b8b5;
+  --m3-surface-dark: #181d25;
+  --m3-surface-low-dark: #141920;
+  --m3-surface-container-dark: #0f131a;
+  --m3-surface-high-dark: #222934;
+  --m3-surface-highest-dark: #2c3543;
+
+  --m3-on-surface-dark: #e3e3e3;
+  --m3-on-surface-variant-dark: #c4c7c5;
+  --m3-outline-dark: #8e918f;
+  --m3-outline-variant-dark: #444746;
+
+  /* Fallback tokens for browsers without light-dark() */
+  --md-sys-color-primary: var(--m3-primary-light);
+  --md-sys-color-on-primary: var(--m3-on-primary-light);
+  --md-sys-color-primary-container: var(--m3-primary-container-light);
+  --md-sys-color-on-primary-container: var(--m3-on-primary-container-light);
+  --md-sys-color-secondary: var(--m3-secondary-light);
+  --md-sys-color-on-secondary: var(--m3-on-secondary-light);
+  --md-sys-color-secondary-container: var(--m3-secondary-container-light);
+  --md-sys-color-on-secondary-container: var(--m3-on-secondary-container-light);
+  --md-sys-color-tertiary: var(--m3-tertiary-light);
+  --md-sys-color-tertiary-container: var(--m3-tertiary-container-light);
+  --md-sys-color-on-tertiary-container: var(--m3-on-tertiary-container-light);
+  --md-sys-color-warning: var(--m3-warning-light);
+  --md-sys-color-warning-container: var(--m3-warning-container-light);
+  --md-sys-color-on-warning-container: var(--m3-on-warning-container-light);
+  --md-sys-color-error: var(--m3-error-light);
+  --md-sys-color-surface: var(--m3-surface-light);
+  --md-sys-color-surface-container-low: var(--m3-surface-low-light);
+  --md-sys-color-surface-container: var(--m3-surface-container-light);
+  --md-sys-color-surface-container-high: var(--m3-surface-high-light);
+  --md-sys-color-surface-container-highest: var(--m3-surface-highest-light);
+  --md-sys-color-on-surface: var(--m3-on-surface-light);
+  --md-sys-color-on-surface-variant: var(--m3-on-surface-variant-light);
+  --md-sys-color-outline: var(--m3-outline-light);
+  --md-sys-color-outline-variant: var(--m3-outline-variant-light);
+
+  /* M3 Elevation & Shape Tokens */
+  --md-sys-elevation-1: 0 1px 2px rgb(0 0 0 / 0.14), 0 1px 3px 1px rgb(0 0 0 / 0.08);
+  --md-sys-elevation-2: 0 1px 2px rgb(0 0 0 / 0.16), 0 2px 6px 2px rgb(0 0 0 / 0.1);
+  --md-sys-elevation-3: 0 4px 8px 3px rgb(0 0 0 / 0.14), 0 1px 3px rgb(0 0 0 / 0.22);
+
+  --md-sys-shape-xs: 4px;
+  --md-sys-shape-sm: 8px;
+  --md-sys-shape-md: 12px;
+  --md-sys-shape-lg: 16px;
+  --md-sys-shape-xl: 24px;
+  --md-sys-shape-dialog: 28px;
+  --md-sys-shape-full: 9999px;
+
+  --md-sys-motion-standard: cubic-bezier(0.2, 0, 0, 1);
+
+  @media (prefers-color-scheme: dark) {
+    --md-sys-color-primary: var(--m3-primary-dark);
+    --md-sys-color-on-primary: var(--m3-on-primary-dark);
+    --md-sys-color-primary-container: var(--m3-primary-container-dark);
+    --md-sys-color-on-primary-container: var(--m3-on-primary-container-dark);
+    --md-sys-color-secondary: var(--m3-secondary-dark);
+    --md-sys-color-on-secondary: var(--m3-on-secondary-dark);
+    --md-sys-color-secondary-container: var(--m3-secondary-container-dark);
+    --md-sys-color-on-secondary-container: var(--m3-on-secondary-container-dark);
+    --md-sys-color-tertiary: var(--m3-tertiary-dark);
+    --md-sys-color-tertiary-container: var(--m3-tertiary-container-dark);
+    --md-sys-color-on-tertiary-container: var(--m3-on-tertiary-container-dark);
+    --md-sys-color-warning: var(--m3-warning-dark);
+    --md-sys-color-warning-container: var(--m3-warning-container-dark);
+    --md-sys-color-on-warning-container: var(--m3-on-warning-container-dark);
+    --md-sys-color-error: var(--m3-error-dark);
+    --md-sys-color-surface: var(--m3-surface-dark);
+    --md-sys-color-surface-container-low: var(--m3-surface-low-dark);
+    --md-sys-color-surface-container: var(--m3-surface-container-dark);
+    --md-sys-color-surface-container-high: var(--m3-surface-high-dark);
+    --md-sys-color-surface-container-highest: var(--m3-surface-highest-dark);
+    --md-sys-color-on-surface: var(--m3-on-surface-dark);
+    --md-sys-color-on-surface-variant: var(--m3-on-surface-variant-dark);
+    --md-sys-color-outline: var(--m3-outline-dark);
+    --md-sys-color-outline-variant: var(--m3-outline-variant-dark);
+    --md-sys-elevation-1: 0 1px 3px 1px rgb(0 0 0 / 0.35), 0 1px 2px rgb(0 0 0 / 0.5);
+    --md-sys-elevation-2: 0 2px 6px 2px rgb(0 0 0 / 0.4), 0 1px 2px rgb(0 0 0 / 0.55);
+    --md-sys-elevation-3: 0 6px 14px 4px rgb(0 0 0 / 0.45), 0 2px 4px rgb(0 0 0 / 0.55);
+  }
+
+  @supports (color: light-dark(white, black)) {
+    --md-sys-color-primary: light-dark(var(--m3-primary-light), var(--m3-primary-dark));
+    --md-sys-color-on-primary: light-dark(var(--m3-on-primary-light), var(--m3-on-primary-dark));
+    --md-sys-color-primary-container: light-dark(
+      var(--m3-primary-container-light),
+      var(--m3-primary-container-dark)
+    );
+    --md-sys-color-on-primary-container: light-dark(
+      var(--m3-on-primary-container-light),
+      var(--m3-on-primary-container-dark)
+    );
+    --md-sys-color-secondary: light-dark(var(--m3-secondary-light), var(--m3-secondary-dark));
+    --md-sys-color-on-secondary: light-dark(
+      var(--m3-on-secondary-light),
+      var(--m3-on-secondary-dark)
+    );
+    --md-sys-color-secondary-container: light-dark(
+      var(--m3-secondary-container-light),
+      var(--m3-secondary-container-dark)
+    );
+    --md-sys-color-on-secondary-container: light-dark(
+      var(--m3-on-secondary-container-light),
+      var(--m3-on-secondary-container-dark)
+    );
+    --md-sys-color-tertiary: light-dark(var(--m3-tertiary-light), var(--m3-tertiary-dark));
+    --md-sys-color-tertiary-container: light-dark(
+      var(--m3-tertiary-container-light),
+      var(--m3-tertiary-container-dark)
+    );
+    --md-sys-color-on-tertiary-container: light-dark(
+      var(--m3-on-tertiary-container-light),
+      var(--m3-on-tertiary-container-dark)
+    );
+    --md-sys-color-warning: light-dark(var(--m3-warning-light), var(--m3-warning-dark));
+    --md-sys-color-warning-container: light-dark(
+      var(--m3-warning-container-light),
+      var(--m3-warning-container-dark)
+    );
+    --md-sys-color-on-warning-container: light-dark(
+      var(--m3-on-warning-container-light),
+      var(--m3-on-warning-container-dark)
+    );
+    --md-sys-color-error: light-dark(var(--m3-error-light), var(--m3-error-dark));
+    --md-sys-color-surface: light-dark(var(--m3-surface-light), var(--m3-surface-dark));
+    --md-sys-color-surface-container-low: light-dark(
+      var(--m3-surface-low-light),
+      var(--m3-surface-low-dark)
+    );
+    --md-sys-color-surface-container: light-dark(
+      var(--m3-surface-container-light),
+      var(--m3-surface-container-dark)
+    );
+    --md-sys-color-surface-container-high: light-dark(
+      var(--m3-surface-high-light),
+      var(--m3-surface-high-dark)
+    );
+    --md-sys-color-surface-container-highest: light-dark(
+      var(--m3-surface-highest-light),
+      var(--m3-surface-highest-dark)
+    );
+    --md-sys-color-on-surface: light-dark(var(--m3-on-surface-light), var(--m3-on-surface-dark));
+    --md-sys-color-on-surface-variant: light-dark(
+      var(--m3-on-surface-variant-light),
+      var(--m3-on-surface-variant-dark)
+    );
+    --md-sys-color-outline: light-dark(var(--m3-outline-light), var(--m3-outline-dark));
+    --md-sys-color-outline-variant: light-dark(
+      var(--m3-outline-variant-light),
+      var(--m3-outline-variant-dark)
+    );
+  }
+
+  /* Semantic aliases preserved for component compatibility */
+  --bg-canvas: var(--md-sys-color-surface-container);
+  --bg-surface: var(--md-sys-color-surface);
+  --bg-subtle: var(--md-sys-color-surface-container-high);
+  --text-primary: var(--md-sys-color-on-surface);
+  --text-secondary: var(--md-sys-color-on-surface-variant);
+  --text-muted: var(--md-sys-color-on-surface-variant);
+  --border-subtle: var(--md-sys-color-outline-variant);
+  --border-strong: var(--md-sys-color-outline);
+  --color-primary: var(--md-sys-color-primary);
+  --color-primary-contrast: var(--md-sys-color-on-primary);
+  --color-success: var(--md-sys-color-tertiary);
+  --color-success-bg: var(--md-sys-color-tertiary-container);
+  --color-warn: var(--md-sys-color-on-warning-container);
+  --color-warn-bg: var(--md-sys-color-warning-container);
+  --shadow-elevated: var(--md-sys-elevation-1);
+
+  color-scheme: light dark;
+  accent-color: var(--md-sys-color-primary);
+  --scrollbar-thumb: light-dark(#9aa0a6, #5f6368);
+  --scrollbar-track: transparent;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+
+  &:has(> head > meta[name="color-scheme"][content="dark"]) {
+    color-scheme: dark;
+  }
+  &:has(> head > meta[name="color-scheme"][content="light"]) {
+    color-scheme: light;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-block-size: 100dvh;
+  background-color: var(--md-sys-color-surface-container);
+  color: var(--md-sys-color-on-surface);
+  font-family:
+    'Roboto',
+    -apple-system,
+    BlinkMacSystemFont,
+    'PingFang SC',
+    'Noto Sans SC',
+    'Noto Sans JP',
+    'Noto Sans KR',
+    sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  letter-spacing: 0.01em;
+  -webkit-font-smoothing: antialiased;
+}
+
+code,
+pre,
+.mono {
+  font-family: 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* Global Accessible Focus Ring per Modern Web Guidance */
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: 2px;
+}
+
+/* ==========================================================================
+   Material Design 3 Modal Dialogs (<dialog>) + @starting-style Top-Layer Motion
+   ========================================================================== */
+dialog {
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-dialog);
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-on-surface);
+  padding: 0;
+  inline-size: min(780px, 94dvw);
+  max-block-size: 88dvh;
+  box-shadow: var(--md-sys-elevation-3);
+}
+
+dialog[open] {
+  opacity: 1;
+
+  @starting-style {
+    opacity: 0;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    transform: scale(1);
+    transition:
+      opacity 220ms var(--md-sys-motion-standard),
+      transform 220ms var(--md-sys-motion-standard);
+
+    @starting-style {
+      transform: scale(0.95);
+    }
+  }
+}
+
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgb(0 0 0 / 0.38);
+}
+
+dialog[open]::backdrop {
+  @media (prefers-reduced-motion: no-preference) {
+    transition: background-color 220ms ease-out;
+    @starting-style {
+      background: rgb(0 0 0 / 0);
+    }
+  }
+}
+
+.dialog-inner {
+  display: flex;
+  flex-direction: column;
+  max-block-size: 88dvh;
+}
+
+.dialog-header {
+  display: flex;
+  align-items: safe center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1.35rem 1.5rem 1rem;
+  border-block-end: 1px solid var(--md-sys-color-outline-variant);
+}
+
+.dialog-header h1 {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 500;
+  line-height: 1.35;
+  letter-spacing: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.dialog-body {
+  padding: 1.25rem 1.5rem 1.5rem;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+
+/* ==========================================================================
+   Material Design 3 App Shell & Top App Bar
+   ========================================================================== */
+.app-shell {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  min-block-size: 100dvh;
+  background: var(--md-sys-color-surface-container);
+}
+
+.topbar {
+  display: flex;
+  align-items: safe center;
+  gap: 0.85rem;
+  min-block-size: 64px;
+  padding: 0.5rem 1rem;
+  background: var(--md-sys-color-surface-container);
+  flex-wrap: wrap;
+}
+
+.brand-group {
+  display: flex;
+  align-items: safe center;
+  gap: 0.75rem;
+}
+
+.brand-mark {
+  display: inline-grid;
+  place-content: center;
+  min-inline-size: 2.5rem;
+  padding-inline: 0.6rem;
+  block-size: 2.5rem;
+  border-radius: var(--md-sys-shape-md);
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+  font-weight: 700;
+  font-size: 0.78rem;
+  letter-spacing: 0.05em;
+  box-shadow: var(--md-sys-elevation-1);
+}
+
+.brand-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: 0;
+  color: var(--md-sys-color-on-surface);
+}
+
+.brand-subtitle {
+  font-size: 0.76rem;
+  color: var(--md-sys-color-on-surface-variant);
+  letter-spacing: 0.015em;
+}
+
+.topbar-actions {
+  margin-inline-start: auto;
+  display: flex;
+  align-items: safe center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-block-size: 32px;
+  padding: 0.25rem 0.75rem;
+  border-radius: var(--md-sys-shape-sm);
+  background: var(--md-sys-color-tertiary-container);
+  color: var(--md-sys-color-on-tertiary-container);
+  font-size: 0.76rem;
+  font-weight: 500;
+  letter-spacing: 0.015em;
+}
+
+/* ==========================================================================
+   Material Design 3 Three-Pane Adaptive Workspace
+   ========================================================================== */
+.workstation-grid {
+  display: grid;
+  grid-template-columns: 304px minmax(320px, 384px) minmax(0, 1fr);
+  grid-template-areas: "sidebar params results";
+  gap: 0.75rem;
+  padding: 0 0.75rem 0.75rem;
+  align-items: stretch;
+  min-block-size: calc(100dvh - 64px);
+}
+
+@media (max-width: 1200px) {
+  .workstation-grid {
+    grid-template-columns: 284px minmax(0, 1fr);
+    grid-template-areas:
+      "sidebar params"
+      "sidebar results";
+  }
+}
+
+@media (max-width: 840px) {
+  .workstation-grid {
+    grid-template-columns: 1fr;
+    grid-template-areas:
+      "sidebar"
+      "params"
+      "results";
+    padding: 0 0.5rem 0.75rem;
+  }
+}
+
+/* ==========================================================================
+   Left Pane: Material Design 3 Navigation Drawer & Search Bar
+   ========================================================================== */
+.catalog-sidebar {
+  grid-area: sidebar;
+  background: var(--md-sys-color-surface-container-low);
+  border-radius: var(--md-sys-shape-xl);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  display: flex;
+  flex-direction: column;
+  max-block-size: calc(100dvh - 76px);
+  position: sticky;
+  inset-block-start: 0.5rem;
+  overflow: hidden;
+}
+
+@media (max-width: 840px) {
+  .catalog-sidebar {
+    position: static;
+    max-block-size: 380px;
+  }
+}
+
+.sidebar-header {
+  padding: 0.85rem 0.85rem 0.7rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  border-block-end: 1px solid var(--md-sys-color-outline-variant);
+}
+
+/* Material Design 3 Segmented Button Group */
+.mode-switcher,
+.m3-segmented-group {
+  display: flex;
+  inline-size: 100%;
+  border: 1px solid var(--md-sys-color-outline);
+  border-radius: var(--md-sys-shape-full);
+  overflow: hidden;
+  background: transparent;
+  padding: 0;
+  gap: 0;
+}
+
+.mode-btn,
+.m3-segment-label {
+  flex: 1 1 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  min-block-size: 36px;
+  border: none;
+  border-inline-end: 1px solid var(--md-sys-color-outline);
+  background: transparent;
+  color: var(--md-sys-color-on-surface);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  padding: 0.35rem 0.55rem;
+  border-radius: 0;
+  cursor: pointer;
+  text-align: center;
+  transition:
+    background-color 160ms var(--md-sys-motion-standard),
+    color 160ms var(--md-sys-motion-standard);
+}
+
+.mode-btn:last-child,
+.m3-segment-label:last-child {
+  border-inline-end: none;
+}
+
+.mode-btn:hover,
+.m3-segment-label:hover {
+  background: color-mix(in oklab, var(--md-sys-color-on-surface) 8%, transparent);
+}
+
+.mode-btn[aria-pressed="true"],
+.m3-segment-label:has(input:checked) {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+  font-weight: 500;
+}
+
+.m3-segment-label input[type="radio"] {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.m3-segmented-group:has(input:focus-visible) {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: 2px;
+}
+
+/* Material Design 3 Pill Search Bar */
+.m3-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.m3-search-icon {
+  position: absolute;
+  inset-inline-start: 0.85rem;
+  color: var(--md-sys-color-on-surface-variant);
+  pointer-events: none;
+  display: inline-flex;
+}
+
+.search-input {
+  inline-size: 100%;
+  font: inherit;
+  font-size: 0.86rem;
+  min-block-size: 42px;
+  padding: 0.45rem 0.9rem 0.45rem 2.35rem;
+  border-radius: var(--md-sys-shape-full);
+  border: 1px solid transparent;
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface);
+  transition:
+    background-color 160ms var(--md-sys-motion-standard),
+    border-color 160ms var(--md-sys-motion-standard),
+    box-shadow 160ms var(--md-sys-motion-standard);
+}
+
+.search-input::placeholder {
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.search-input:hover {
+  background: var(--md-sys-color-surface-container-highest);
+}
+
+.search-input:focus-visible {
+  background: var(--md-sys-color-surface);
+  border-color: var(--md-sys-color-primary);
+}
+
+.catalog-scroll {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+  padding: 0.55rem 0.65rem 1.2rem;
+}
+
+/* Material Design 3 Navigation Drawer Active Pill Items */
+.proc-item-btn {
+  inline-size: 100%;
+  text-align: start;
+  border: none;
+  background: transparent;
+  color: var(--md-sys-color-on-surface);
+  padding: 0.58rem 0.85rem;
+  margin-block-end: 0.15rem;
+  border-radius: var(--md-sys-shape-lg);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+  font: inherit;
+  transition: background-color 150ms var(--md-sys-motion-standard);
+}
+
+.proc-item-btn:hover {
+  background: color-mix(in oklab, var(--md-sys-color-on-surface) 8%, transparent);
+}
+
+.proc-item-btn[aria-current="true"] {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+  font-weight: 500;
+}
+
+.proc-item-btn[aria-current="true"] .proc-item-sub {
+  color: var(--md-sys-color-on-secondary-container);
+  opacity: 0.85;
+}
+
+.proc-item-title {
+  font-size: 0.85rem;
+  line-height: 1.38;
+  font-weight: 500;
+}
+
+.proc-item-sub {
+  font-size: 0.73rem;
+  color: var(--md-sys-color-on-surface-variant);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+
+/* ==========================================================================
+   Middle Pane: Material Design 3 Parameter Sheet & Outlined Fields
+   ========================================================================== */
+.params-pane {
+  grid-area: params;
+  background: var(--md-sys-color-surface);
+  border-radius: var(--md-sys-shape-xl);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  padding: 1.15rem 1.25rem 2rem;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+  max-block-size: calc(100dvh - 76px);
+}
+
+@media (max-width: 1200px) {
+  .params-pane {
+    max-block-size: none;
+  }
+}
+
+.pane-card {
+  background: transparent;
+  border: none;
+  padding: 0;
+}
+
+.proc-header-title {
+  margin: 0 0 0.35rem;
+  font-size: 1.18rem;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--md-sys-color-on-surface);
+}
+
+.proc-summary {
+  margin: 0 0 0.9rem;
+  font-size: 0.84rem;
+  color: var(--md-sys-color-on-surface-variant);
+  line-height: 1.52;
+}
+
+.formula-bar {
+  padding: 0.7rem 0.9rem;
+  background: var(--md-sys-color-surface-container-low);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-md);
+  color: var(--md-sys-color-on-surface);
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  margin-block-end: 1.05rem;
+}
+
+.formula-bar .katex-display {
+  margin: 0;
+  text-align: left;
+}
+
+.formula-bar .katex-display > .katex {
+  text-align: left;
+  font-size: 0.95rem;
+}
+
+.form-fieldset {
+  border: none;
+  padding: 0;
+  margin: 0 0 1.05rem;
+}
+
+.form-fieldset legend {
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--md-sys-color-on-surface-variant);
+  padding: 0;
+  margin-block-end: 0.4rem;
+  letter-spacing: 0.02em;
+}
+
+.radio-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+
+.radio-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.84rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin-block-end: 0.95rem;
+}
+
+.field-label {
+  font-size: 0.81rem;
+  font-weight: 500;
+  color: var(--md-sys-color-on-surface);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  letter-spacing: 0.015em;
+}
+
+.grid-badge {
+  font-size: 0.69rem;
+  font-weight: 500;
+  color: var(--md-sys-color-on-primary-container);
+  background: var(--md-sys-color-primary-container);
+  padding: 0.12rem 0.5rem;
+  border-radius: var(--md-sys-shape-full);
+}
+
+/* Material Design 3 Outlined Text Field & Select */
+.field-control {
+  inline-size: 100%;
+  font: inherit;
+  font-size: 0.93rem;
+  padding: 0.55rem 0.8rem;
+  min-block-size: 44px;
+  border-radius: var(--md-sys-shape-sm);
+  border: 1px solid var(--md-sys-color-outline);
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-on-surface);
+  transition:
+    border-color 150ms var(--md-sys-motion-standard),
+    box-shadow 150ms var(--md-sys-motion-standard);
+}
+
+.field-control:hover {
+  border-color: var(--md-sys-color-on-surface);
+}
+
+.field-control:focus-visible {
+  outline: none;
+  border-color: var(--md-sys-color-primary);
+  box-shadow: inset 0 0 0 1px var(--md-sys-color-primary);
+}
+
+.field-control:user-invalid {
+  border-color: var(--md-sys-color-error);
+}
+
+.field-hint {
+  font-size: 0.74rem;
+  color: var(--md-sys-color-on-surface-variant);
+  line-height: 1.38;
+  padding-inline-start: 0.15rem;
+}
+
+/* ==========================================================================
+   Material Design 3 Pill Buttons (Filled, Filled Tonal, Outlined) & Chips
+   ========================================================================== */
+.btn-primary,
+.btn-tonal,
+.btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 500;
+  letter-spacing: 0.012em;
+  padding: 0.5rem 1.15rem;
+  min-block-size: 40px;
+  border-radius: var(--md-sys-shape-full);
+  cursor: pointer;
+  transition:
+    background-color 150ms var(--md-sys-motion-standard),
+    box-shadow 150ms var(--md-sys-motion-standard),
+    border-color 150ms var(--md-sys-motion-standard),
+    scale 120ms var(--md-sys-motion-standard);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :is(.btn-primary, .btn-tonal, .btn-secondary, .chip-btn):active:not(:disabled) {
+    scale: 0.98;
+  }
+}
+
+/* M3 Filled Button */
+.btn-primary {
+  border: 1px solid transparent;
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: color-mix(
+    in oklab,
+    var(--md-sys-color-primary) 90%,
+    var(--md-sys-color-on-primary)
+  );
+  box-shadow: var(--md-sys-elevation-1);
+}
+
+/* M3 Filled Tonal Button */
+.btn-tonal {
+  border: 1px solid transparent;
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+.btn-tonal:hover:not(:disabled) {
+  background: color-mix(
+    in oklab,
+    var(--md-sys-color-secondary-container) 90%,
+    var(--md-sys-color-on-secondary-container)
+  );
+  box-shadow: var(--md-sys-elevation-1);
+}
+
+/* M3 Outlined Button & Topbar Select Pill */
+.btn-secondary {
+  border: 1px solid var(--md-sys-color-outline);
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-on-surface);
+}
+
+.btn-secondary:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--md-sys-color-primary) 8%, var(--md-sys-color-surface));
+  border-color: var(--md-sys-color-primary);
+}
+
+:is(.btn-primary, .btn-tonal, .btn-secondary):disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.btn-compact {
+  min-block-size: 36px;
+  padding: 0.35rem 0.9rem;
+  font-size: 0.8rem;
+}
+
+/* ==========================================================================
+   Right Pane: Material Design 3 Output Workspace, KPI Cards & Primary Tabs
+   ========================================================================== */
+.results-pane {
+  grid-area: results;
+  background: var(--md-sys-color-surface);
+  border-radius: var(--md-sys-shape-xl);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  padding: 1.2rem 1.4rem 2.2rem;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+  max-block-size: calc(100dvh - 76px);
+  display: flex;
+  flex-direction: column;
+  gap: 1.05rem;
+}
+
+@media (max-width: 1200px) {
+  .results-pane {
+    max-block-size: none;
+  }
+}
+
+.kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+  gap: 0.75rem;
+}
+
+.kpi-box {
+  background: var(--md-sys-color-surface-container-low);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-lg);
+  padding: 0.9rem 1.05rem;
+}
+
+.kpi-box-accent {
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+  border-color: transparent;
+}
+
+.kpi-box-accent .kpi-label,
+.kpi-box-accent .kpi-note {
+  color: var(--md-sys-color-on-primary-container);
+  opacity: 0.88;
+}
+
+.kpi-label {
+  font-size: 0.76rem;
+  color: var(--md-sys-color-on-surface-variant);
+  font-weight: 500;
+  letter-spacing: 0.015em;
+}
+
+.kpi-value {
+  font-size: 1.6rem;
+  font-weight: 500;
+  line-height: 1.25;
+  margin-block-start: 0.2rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.kpi-note {
+  font-size: 0.74rem;
+  color: var(--md-sys-color-on-surface-variant);
+  margin-block-start: 0.2rem;
+}
+
+.audit-alert {
+  background: var(--md-sys-color-warning-container);
+  color: var(--md-sys-color-on-warning-container);
+  border: 1px solid var(--md-sys-color-warning);
+  border-radius: var(--md-sys-shape-md);
+  padding: 0.75rem 1rem;
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+
+/* Material Design 3 Primary Navigation Tabs */
+.tabs-bar,
+.tab-bar {
+  display: flex;
+  overflow-x: auto;
+  border-block-end: 1px solid var(--md-sys-color-outline-variant);
+  gap: 0.25rem;
+}
+
+.tab-btn {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-block-size: 48px;
+  border: none;
+  background: transparent;
+  color: var(--md-sys-color-on-surface-variant);
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 500;
+  letter-spacing: 0.012em;
+  padding: 0.65rem 1.05rem;
+  border-radius: var(--md-sys-shape-md) var(--md-sys-shape-md) 0 0;
+  cursor: pointer;
+  transition:
+    background-color 150ms var(--md-sys-motion-standard),
+    color 150ms var(--md-sys-motion-standard);
+}
+
+.tab-btn:hover {
+  color: var(--md-sys-color-on-surface);
+  background: color-mix(in oklab, var(--md-sys-color-primary) 8%, transparent);
+}
+
+.tab-btn[aria-selected="true"] {
+  color: var(--md-sys-color-primary);
+}
+
+.tab-btn[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0.85rem 0;
+  block-size: 3px;
+  border-radius: 3px 3px 0 0;
+  background: var(--md-sys-color-primary);
+}
+
+.tabpanel-inner {
+  padding: 1.1rem 0.15rem 0.25rem;
+}
+
+/* Material Design 3 Data Tables */
+.table-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-md);
+}
+
+.data-table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font-size: 0.84rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.data-table th,
+.data-table td {
+  padding: 0.68rem 0.85rem;
+  text-align: start;
+  border-block-end: 1px solid var(--md-sys-color-outline-variant);
+  white-space: nowrap;
+}
+
+.data-table tbody tr:last-child td {
+  border-block-end: none;
+}
+
+.data-table th {
+  font-weight: 500;
+  font-size: 0.78rem;
+  letter-spacing: 0.02em;
+  color: var(--md-sys-color-on-surface-variant);
+  background: var(--md-sys-color-surface-container-low);
+}
+
+.data-table tbody tr {
+  transition: background-color 120ms var(--md-sys-motion-standard);
+}
+
+.data-table tbody tr:hover {
+  background: color-mix(in oklab, var(--md-sys-color-on-surface) 5%, transparent);
+}
+
+.data-table tbody tr[data-selected="true"] {
+  background: color-mix(
+    in oklab,
+    var(--md-sys-color-secondary-container) 55%,
+    var(--md-sys-color-surface)
+  );
+  font-weight: 500;
+}
+
+/* Chart styles */
+.chart-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+  padding: 1rem 1.1rem;
+  border-radius: var(--md-sys-shape-lg);
+  background: var(--md-sys-color-surface-container-low);
+  border: 1px solid var(--md-sys-color-outline-variant);
+}
+
+.chart-header {
+  display: flex;
+  align-items: safe center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.section-subtitle {
+  margin: 0;
+  font-size: 0.96rem;
+  font-weight: 500;
+  color: var(--md-sys-color-on-surface);
+}
+
+.muted-caption {
+  margin: 0.15rem 0 0;
+  font-size: 0.77rem;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.svg-chart-container {
+  position: relative;
+  inline-size: 100%;
+}
+
+.power-svg {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+  max-block-size: 360px;
+  color: var(--md-sys-color-on-surface);
+}
+
+.curve-dot {
+  cursor: pointer;
+  transition: r 120ms var(--md-sys-motion-standard);
+}
+
+.chart-tooltip {
+  margin-block-start: 0.45rem;
+  padding: 0.45rem 0.85rem;
+  border-radius: var(--md-sys-shape-sm);
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+  font-size: 0.8rem;
+  display: inline-flex;
+  gap: 0.75rem;
+}
+
+.chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.9rem;
+  font-size: 0.78rem;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.legend-swatch {
+  inline-size: 12px;
+  block-size: 12px;
+  border-radius: 4px;
+}
+
+/* Report & Code Blocks */
+.report-box {
+  background: var(--md-sys-color-surface-container-low);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-lg);
+  padding: 1.05rem 1.2rem;
+  font-size: 0.91rem;
+  line-height: 1.7;
+  margin-block: 0.65rem;
+}
+
+.code-block {
+  background: #11161f;
+  color: #e3e8f0;
+  color-scheme: dark;
+  padding: 1rem 1.15rem;
+  border-radius: var(--md-sys-shape-lg);
+  border: 1px solid #2b3545;
+  overflow-x: auto;
+  font-size: 0.81rem;
+  line-height: 1.58;
+  margin: 0.55rem 0 0;
+}
+
+/* AI Copilot & Assist Chips */
+.ai-prompt-box {
+  inline-size: 100%;
+  min-block-size: 100px;
+  font: inherit;
+  padding: 0.8rem 0.9rem;
+  border-radius: var(--md-sys-shape-md);
+  border: 1px solid var(--md-sys-color-outline);
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-on-surface);
+  resize: vertical;
+  transition: border-color 150ms var(--md-sys-motion-standard);
+}
+
+.ai-prompt-box:hover {
+  border-color: var(--md-sys-color-on-surface);
+}
+
+.ai-prompt-box:focus-visible {
+  outline: none;
+  border-color: var(--md-sys-color-primary);
+  box-shadow: inset 0 0 0 1px var(--md-sys-color-primary);
+}
+
+.example-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-block: 0.7rem;
+}
+
+/* Material Design 3 Assist Chip */
+.chip-btn {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 32px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+  color: var(--md-sys-color-on-surface);
+  font: inherit;
+  font-size: 0.77rem;
+  font-weight: 500;
+  padding: 0.3rem 0.75rem;
+  border-radius: var(--md-sys-shape-sm);
+  cursor: pointer;
+  text-align: start;
+  transition:
+    background-color 150ms var(--md-sys-motion-standard),
+    border-color 150ms var(--md-sys-motion-standard);
+}
+
+.chip-btn:hover {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+  border-color: transparent;
+}
+
+.browser-notice-card {
+  padding: 0.8rem 1rem;
+  border-radius: var(--md-sys-shape-md);
+  font-size: 0.81rem;
+  line-height: 1.52;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  margin-block: 0.6rem 0.8rem;
+}
+
+.browser-notice-warn {
+  background: var(--md-sys-color-warning-container);
+  color: var(--md-sys-color-on-warning-container);
+  border-color: var(--md-sys-color-warning);
+}
+
+.browser-notice-ok {
+  background: var(--md-sys-color-tertiary-container);
+  color: var(--md-sys-color-on-tertiary-container);
+  border-color: var(--md-sys-color-tertiary);
+}
+
+.ai-progress-wrap {
+  margin-block: 0.6rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: var(--md-sys-shape-md);
+  background: var(--md-sys-color-surface-container-low);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  font-size: 0.8rem;
+}
+
+.ai-progress-wrap progress {
+  inline-size: 100%;
+  block-size: 0.5rem;
+  margin-block-start: 0.4rem;
+  border-radius: var(--md-sys-shape-full);
+  accent-color: var(--md-sys-color-primary);
+}
+
+.visually-hidden {
+  position: absolute;
+  clip-path: inset(50%);
+  overflow: hidden;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  white-space: nowrap;
+}
+
+/* Forced Colors (Windows High Contrast) Support per Modern Web Guidance */
+@media (forced-colors: active) {
+  .catalog-sidebar,
+  .params-pane,
+  .results-pane,
+  .kpi-box,
+  .report-box,
+  .chart-panel,
+  dialog {
+    border: 1px solid CanvasText;
+  }
+
+  .proc-item-btn[aria-current="true"],
+  .mode-btn[aria-pressed="true"],
+  .m3-segment-label:has(input:checked),
+  .tab-btn[aria-selected="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
