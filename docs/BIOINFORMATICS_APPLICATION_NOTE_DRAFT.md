@@ -17,7 +17,7 @@
 
 **Author**: Jie Ping¹*
 ¹ *[Affiliation to be inserted by author]*
-*To whom correspondence should be addressed: `kai@pjseq.com`
+*To whom correspondence should be addressed: `pingjie811@gmail.com`
 
 ---
 
@@ -29,7 +29,7 @@
 
 **Availability and implementation:** PARETO is implemented in TypeScript, React, and Rust/WebAssembly (`wasm32-unknown-unknown`) and runs in all modern standard browsers (Chrome, Firefox, Safari, and Edge) with built-in tutorials and one-click example datasets at https://pingjie.github.io/PARETO/. Source code is freely available for academic and noncommercial research under the PolyForm Noncommercial License 1.0.0 at https://github.com/pingjie/PARETO and archived at Zenodo (`https://doi.org/10.5281/zenodo.XXXXXXX`); commercial use requires a separate written license.
 
-**Contact:** `kai@pjseq.com`
+**Contact:** `pingjie811@gmail.com`
 
 **Supplementary information:** Architectural specifications and full 30-case benchmark reproduction scripts are available in the repository documentation (`docs/ARCHITECTURE_AND_ROADMAP.md` and `src/validation/literatureBenchmarks.ts`).
 

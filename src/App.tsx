@@ -1216,7 +1216,7 @@ export function App() {
             </div>
             <div style={{ marginBlockStart: '0.2rem' }}>
               © 2026 Jie Ping · Free for noncommercial &amp; academic use under PolyForm
-              Noncommercial License 1.0.0 · Commercial licensing: kai@pjseq.com ·{' '}
+              Noncommercial License 1.0.0 · Commercial licensing: pingjie811@gmail.com ·{' '}
               <a
                 href="./THIRD_PARTY_NOTICES.md"
                 target="_blank"

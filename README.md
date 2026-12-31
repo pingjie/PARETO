@@ -80,10 +80,10 @@ If you use PARETO in your research, please cite (see [`CITATION.cff`](CITATION.c
 
 PARETO is source-available and free for noncommercial use under the [PolyForm Noncommercial License 1.0.0](LICENSE). Personal research, academic and educational use, and use by noncommercial organizations are permitted at no charge.
 
-**Commercial use requires a separate written license from the copyright holder.** This includes selling PARETO or a derivative work, offering it as a paid or hosted service, and using it in or for a commercial product, service, or for-profit operation. For commercial licensing, contact kai@pjseq.com.
+**Commercial use requires a separate written license from the copyright holder.** This includes selling PARETO or a derivative work, offering it as a paid or hosted service, and using it in or for a commercial product, service, or for-profit operation. For commercial licensing, contact pingjie811@gmail.com.
 
 Third-party components remain under their own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ---
 
-PARETO 依据 [PolyForm Noncommercial License 1.0.0](LICENSE) 对非商业用途免费开放源码（source-available），包括个人研究、学术与教育用途及非商业组织使用。**商业使用（包括出售、收费托管服务、用于商业产品或营利性机构的业务）须事先取得版权持有人的书面商业授权**，联系 kai@pjseq.com。
+PARETO 依据 [PolyForm Noncommercial License 1.0.0](LICENSE) 对非商业用途免费开放源码（source-available），包括个人研究、学术与教育用途及非商业组织使用。**商业使用（包括出售、收费托管服务、用于商业产品或营利性机构的业务）须事先取得版权持有人的书面商业授权**，联系 pingjie811@gmail.com。
