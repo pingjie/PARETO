@@ -458,7 +458,7 @@ export function App() {
                 onClick={() => setNavMode('kernels')}
               >
                 {navMode === 'kernels' && <Check size={14} aria-hidden="true" />}
-                <span>{ui.coreEnginesTab(ALL_PROCEDURES.length)}</span>
+                <span>{ui.coreEnginesTab}</span>
               </button>
               <button
                 type="button"
@@ -468,7 +468,7 @@ export function App() {
                 onClick={() => setNavMode('full_catalog')}
               >
                 {navMode === 'full_catalog' && <Check size={14} aria-hidden="true" />}
-                <span>{ui.fullCategoriesTab(METHOD_DOMAINS.length)}</span>
+                <span>{ui.fullCategoriesTab}</span>
               </button>
             </div>
 

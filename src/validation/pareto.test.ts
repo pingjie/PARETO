@@ -398,7 +398,8 @@ describe('PARETO Universal Solver, 11 Independent Domains, 55 Engines & 296 Dedu
       const ui = getUiText(langMeta.code);
       expect(ui.subtitleTemplate(11, 55, 296).length).toBeGreaterThan(15);
       expect(ui.validatedChip(30, 30, 24, 55)).toContain('24/55');
-      expect(ui.fullCategoriesTab(11)).toContain('11');
+      expect(ui.coreEnginesTab).not.toMatch(/\d/);
+      expect(ui.fullCategoriesTab).not.toMatch(/\d/);
       expect(ui.validationDialogCaption(30, 24, 55)).toContain('30');
       expect(ui.tutorialBtn.length).toBeGreaterThan(2);
       expect(ui.aiCopilotBtn.length).toBeGreaterThan(2);
