@@ -1,6 +1,6 @@
 /**
  * PARETO High-Precision Statistical Distribution & Special Function Kernel
- * Clean-room implementation based on classical numerical analysis literature:
+ * Implemented from classical numerical analysis literature:
  * - Lanczos (1964) Gamma approximation
  * - Lentz (1976) / Thompson & Barnett (1986) modified continued fractions for Incomplete Beta & Gamma
  * - Acklam (2003) / Halley refinement for Inverse Normal Quantile (1e-16 accuracy)

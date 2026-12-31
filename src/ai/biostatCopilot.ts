@@ -26,11 +26,14 @@ export interface LlmProviderConfig {
   webllmModelKey: string;
 }
 
+export const DEFAULT_GEMINI_MODEL = 'gemini-4-neon';
+export const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
+
 export const DEFAULT_LLM_CONFIG: LlmProviderConfig = {
   provider: 'none',
   baseUrl: 'https://api.openai.com/v1',
   apiKey: '',
-  model: 'gpt-4o-mini',
+  model: DEFAULT_GEMINI_MODEL,
   webllmModelKey: 'qwen2.5_1.5b',
 };
 
@@ -834,7 +837,11 @@ Respond ONLY with valid JSON matching:
 {"procedureId": "...", "solveTarget": "sample_size", "params": {...}, "rationaleZh": "...", "rationaleEn": "...", "auditNotesZh": ["..."], "auditNotesEn": ["..."]}`;
 
   if (config.provider === 'gemini') {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.model || 'gemini-2.5-flash')}:generateContent?key=${encodeURIComponent(config.apiKey)}`;
+    const geminiModel =
+      config.model && config.model !== DEFAULT_OPENAI_MODEL
+        ? config.model
+        : DEFAULT_GEMINI_MODEL;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent?key=${encodeURIComponent(config.apiKey)}`;
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -858,7 +865,10 @@ Respond ONLY with valid JSON matching:
       method: 'POST',
       headers,
       body: JSON.stringify({
-        model: config.model || 'gpt-4o-mini',
+        model:
+          config.model && config.model !== DEFAULT_GEMINI_MODEL
+            ? config.model
+            : DEFAULT_OPENAI_MODEL,
         messages: [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: prompt },

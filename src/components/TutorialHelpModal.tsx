@@ -563,7 +563,7 @@ export function TutorialHelpModal({
             <div className="muted-caption" style={{ marginBlockStart: '0.85rem', lineHeight: 1.5 }}>
               {localizeText(
                 `License & Verification Notice: PARETO v${APP_VERSION} is free for academic, non-profit, and educational research under the PolyForm Noncommercial License 1.0.0. Provided "AS IS" as a research study-design aid; always verify final sample size justifications independently with exported R/Bioconductor or Python scripts.`,
-                `许可与核验声明：PARETO v${APP_VERSION} 依据 PolyForm Noncommercial License 1.0.0 对学术科研、非营利机构与教学免费开放源代码。本工具按“原样（AS IS）”提供，仅供科研实验设计参考；正式立项或投稿前请结合导出的 R/Bioconductor 或 Python 脚本独立复核。`,
+                `许可与核验声明：PARETO v${APP_VERSION} 为源码可见，依据 PolyForm Noncommercial License 1.0.0 对学术科研、非营利机构与教学免费使用。本工具按“原样（AS IS）”提供，仅供科研实验设计参考；正式立项或投稿前请结合导出的 R/Bioconductor 或 Python 脚本独立复核。`,
                 lang
               )}
             </div>

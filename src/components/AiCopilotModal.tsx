@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import {
   AI_EXAMPLE_PROMPTS,
+  DEFAULT_GEMINI_MODEL,
   DEFAULT_LLM_CONFIG,
+  DEFAULT_OPENAI_MODEL,
   parseStudyDescriptionOffline,
   queryExternalBiostatLlm,
   type AiCopilotRecommendation,
@@ -57,7 +59,21 @@ export function AiCopilotModal({
   const [llmConfig, setLlmConfig] = useState<LlmProviderConfig>(() => {
     try {
       const raw = localStorage.getItem('pareto-llm-config');
-      if (raw) return { ...DEFAULT_LLM_CONFIG, ...JSON.parse(raw) };
+      if (raw) {
+        const loaded = { ...DEFAULT_LLM_CONFIG, ...JSON.parse(raw) } as LlmProviderConfig;
+        if (
+          loaded.provider === 'gemini' &&
+          (!loaded.model || loaded.model === DEFAULT_OPENAI_MODEL)
+        ) {
+          loaded.model = DEFAULT_GEMINI_MODEL;
+        } else if (
+          loaded.provider === 'openai_compatible' &&
+          (!loaded.model || loaded.model === DEFAULT_GEMINI_MODEL)
+        ) {
+          loaded.model = DEFAULT_OPENAI_MODEL;
+        }
+        return loaded;
+      }
     } catch {}
     return DEFAULT_LLM_CONFIG;
   });
@@ -75,7 +91,19 @@ export function AiCopilotModal({
   };
 
   const handleProviderChange = async (nextProvider: LlmProviderConfig['provider']) => {
-    handleSaveLlmConfig({ ...llmConfig, provider: nextProvider });
+    let nextModel = llmConfig.model;
+    if (
+      nextProvider === 'gemini' &&
+      (!nextModel || nextModel === DEFAULT_OPENAI_MODEL)
+    ) {
+      nextModel = DEFAULT_GEMINI_MODEL;
+    } else if (
+      nextProvider === 'openai_compatible' &&
+      (!nextModel || nextModel === DEFAULT_GEMINI_MODEL)
+    ) {
+      nextModel = DEFAULT_OPENAI_MODEL;
+    }
+    handleSaveLlmConfig({ ...llmConfig, provider: nextProvider, model: nextModel });
     if (nextProvider === 'chrome_prompt_api' || nextProvider === 'webgpu_webllm') {
       const latestCaps = await probeOnDeviceCapabilities();
       setCaps(latestCaps);
@@ -257,7 +285,7 @@ export function AiCopilotModal({
                   className="field-control"
                   placeholder={
                     llmConfig.provider === 'gemini'
-                      ? 'Model name (e.g. gemini-2.5-flash)'
+                      ? 'Model name (e.g. gemini-4-neon)'
                       : 'Model name (e.g. gpt-4o-mini, deepseek-chat, qwen2.5)'
                   }
                   value={llmConfig.model}

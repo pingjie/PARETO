@@ -297,9 +297,13 @@ describe('PARETO Universal Solver, 11 Independent Domains, 55 Engines & 296 Dedu
   });
 
   it('enforces browser-switch detection for Chrome Prompt API & WebGPU WebLLM, retains >= 4 permissive WebLLM presets, and executes mocked Prompt API sessions', async () => {
-    const { DEFAULT_LLM_CONFIG, queryExternalBiostatLlm } = await import('../ai/biostatCopilot');
+    const { DEFAULT_GEMINI_MODEL, DEFAULT_LLM_CONFIG, queryExternalBiostatLlm } = await import(
+      '../ai/biostatCopilot'
+    );
     const { probeOnDeviceCapabilities, WEBLLM_MODEL_PRESETS } = await import('../ai/onDeviceLlm');
 
+    expect(DEFAULT_GEMINI_MODEL).toBe('gemini-4-neon');
+    expect(DEFAULT_LLM_CONFIG.model).toBe('gemini-4-neon');
     expect(WEBLLM_MODEL_PRESETS.length).toBeGreaterThanOrEqual(4);
     expect(
       WEBLLM_MODEL_PRESETS.every(

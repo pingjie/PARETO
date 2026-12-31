@@ -2,7 +2,7 @@
 
 > **AI-assisted power and sample-size evaluation for trials and omics research**
 
-**PARETO** (*Power And Resource Evaluation for Trials and Omics*) is a cross-platform (Web + WebAssembly + Tauri Desktop) bioinformatics, statistical genetics, and biostatistical power, sample-size, and experimental resource evaluation suite built from published statistical methodology (clean-room implementation), source-available and free for noncommercial and academic use.
+**PARETO** (*Power And Resource Evaluation for Trials and Omics*) is a cross-platform (Web + WebAssembly + Tauri Desktop) bioinformatics, statistical genetics, and biostatistical power, sample-size, and experimental resource evaluation suite built from published statistical methodology, source-available and free for noncommercial and academic use.
 
 - **Live Web Workstation (GitHub Pages)**: https://pingjie.github.io/PARETO/
 
@@ -86,4 +86,4 @@ Third-party components remain under their own licenses; see [THIRD_PARTY_NOTICES
 
 ---
 
-PARETO 依据 [PolyForm Noncommercial License 1.0.0](LICENSE) 对非商业用途免费开放源码（source-available），包括个人研究、学术与教育用途及非商业组织使用。**商业使用（包括出售、收费托管服务、用于商业产品或营利性机构的业务）须事先取得版权持有人的书面商业授权**，联系 pingjie811@gmail.com。
+PARETO 为源码可见，依据 [PolyForm Noncommercial License 1.0.0](LICENSE) 对非商业用途免费，包括个人研究、学术与教育用途及非商业组织使用。**商业使用（包括出售、收费托管服务、用于商业产品或营利性机构的业务）须事先取得版权持有人的书面商业授权**，联系 pingjie811@gmail.com。

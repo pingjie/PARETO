@@ -1,7 +1,7 @@
 # PARETO 系统架构与 11 大生物信息学及生物统计方法域（55 核心引擎 / 296 设计预设）技术说明
 
 > [!IMPORTANT]
-> **独立方法学设计与净室原则（Clean-Room Implementation）**：PARETO（*Power And Resource Evaluation for Trials and Omics*）全部统计分布、渐近近似、精确枚举及蒙特卡洛模拟算法均依据公开发表的生物信息学、统计遗传学与生物统计学原始论文及教科书（如 *Hart et al. 2013; Schmid et al. 2021; Purcell et al. 2003; Lee, Wu & Lin 2012; Brion et al. 2013; Burgess 2014; Kelly et al. 2015; Jung 2005; Cohen 1988; Chow, Shao, Wang & Lokhnygina 2018; Farrington & Manning 1990; Diletti et al. 1991; Schoenfeld 1983; Jennison & Turnbull 2000; Hussey & Hughes 2007; Sozu et al. 2015*）独立实现。本软件仅供科研方案设计与教学探索参考，按“原样（AS IS）”提供，不附带任何担保。
+> **独立方法学设计说明**：PARETO（*Power And Resource Evaluation for Trials and Omics*）全部统计分布、渐近近似、精确枚举及蒙特卡洛模拟算法均依据公开发表的生物信息学、统计遗传学与生物统计学原始论文及教科书（如 *Hart et al. 2013; Schmid et al. 2021; Purcell et al. 2003; Lee, Wu & Lin 2012; Brion et al. 2013; Burgess 2014; Kelly et al. 2015; Jung 2005; Cohen 1988; Chow, Shao, Wang & Lokhnygina 2018; Farrington & Manning 1990; Diletti et al. 1991; Schoenfeld 1983; Jennison & Turnbull 2000; Hussey & Hughes 2007; Sozu et al. 2015*）独立实现。本软件仅供科研方案设计与教学探索参考，按“原样（AS IS）”提供，不附带任何担保。
 
 ---
 
