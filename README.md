@@ -38,7 +38,7 @@
 - **Built-In Tutorial, 1-Click Live Examples, Multi-Parameter Grid Sweep & SVG Power Curves**:
   - Top-bar **Tutorial & Docs** dialog provides a step-by-step guide, 6 one-click multi-omics/genetics/clinical example datasets, and a live 11-domain reference table. Supports multi-value grids (`0.80, 0.90`, `10 to 50 by 10`, `5e-8, 9e-8, 2.5e-6`) with Cartesian evaluation, CSV export, and Okabe-Ito colorblind-safe SVG vector curve export.
 - **Draft Statistical Methods Statements, 9-Language UI & Reproducible R / Bioconductor & Python Code**:
-  - Generates English draft sample-size justification paragraphs with on-demand UI translation across 9 languages (`English`, `简体中文`, `繁體中文`, `日本語`, `한국어`, `Español`, `Français`, `Deutsch`, `Português`), literature citations, and self-contained **R / Bioconductor** and **Python (`scipy`)** scripts so every calculation can be independently verified.
+  - Generates English draft sample-size justification paragraphs with on-demand UI translation across 9 languages (`English`, `Simplified Chinese`, `Traditional Chinese`, `Japanese`, `Korean`, `Spanish`, `French`, `German`, `Portuguese`), literature citations, and self-contained **R / Bioconductor** and **Python (`scipy`)** scripts so every calculation can be independently verified.
 - **Optional AI Study-Design Assistant & Design Toolbox**:
   - Offline rule-based study-design parser (covering all clinical, translational, multi-omics, and statistical genetics study descriptions) + optional on-device browser AI (Chrome Prompt API / WebGPU WebLLM using permissive Apache-2.0 / MIT model presets) + optional user-configured BYOK LLM (Gemini defaulting to Free-Tier `gemini-3.8-flash`, OpenAI-compatible, or local Ollama), plus an interactive **Permuted-Block Stratified Randomization Generator (CSV)** and **Effect-Size Converter (`d / f / r / η² / OR / RR / NNT`)**. AI suggestions populate input parameters for user review and never alter deterministic solver math.
 - **Stratified Literature & Reference Software Benchmark Suite**:
@@ -120,10 +120,6 @@ PARETO is a **research study-design and educational exploration tool**. It is **
 
 PARETO is provided **"AS IS", without warranty of any kind**, express or implied (see [`LICENSE`](LICENSE)). Outputs—including sample size and power calculations, heuristic design checks, AI-assisted parameter suggestions, and draft statistical methods paragraphs—**do not constitute statistical, regulatory, or legal advice and do not guarantee acceptance** by any Institutional Review Board (IRB), ethics committee, journal, or regulatory authority (such as FDA, EMA, NMPA, or PMDA). Users are solely responsible for independently verifying all assumptions and results with a qualified biostatistician and independent statistical software (e.g., the exported R or Python verification scripts) prior to protocol finalization, ethics review, grant submission, or regulatory filing.
 
----
-
-**免责声明与预期用途**：PARETO 仅作为**科研方案设计与教学探索工具**提供，**不属于**医疗器械或个体临床诊疗决策支持软件，不得用于个体患者的诊断或治疗决策。本软件按“原样（AS IS）”提供，不附带任何明示或暗示担保。软件输出的样本量/把握度计算结果、参数启发式检查、AI 辅助参数建议及统计方法草案**不构成统计审评或法规意见，亦不保证通过伦理委员会（IRB/EC）、学术期刊或药监机构（FDA/EMA/NMPA/PMDA）审评**。在定稿研究方案、提交伦理审查或注册申报前，用户须由具备资质的生物统计师并使用独立统计软件（如导出的 R / Python 验证脚本）进行独立复核。
-
 ## Citation
 
 If you use PARETO in your research, please cite (see [`CITATION.cff`](CITATION.cff)):
@@ -137,7 +133,3 @@ PARETO is source-available and free for noncommercial use under the [PolyForm No
 **Commercial use requires a separate written license from the copyright holder.** This includes selling PARETO or a derivative work, offering it as a paid or hosted service, and using it in or for a commercial product, service, or for-profit operation. For commercial licensing, contact pingjie811@gmail.com.
 
 Third-party components remain under their own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
----
-
-PARETO 为源码可见，依据 [PolyForm Noncommercial License 1.0.0](LICENSE) 对非商业用途免费，包括个人研究、学术与教育用途及非商业组织使用。**商业使用（包括出售、收费托管服务、用于商业产品或营利性机构的业务）须事先取得版权持有人的书面商业授权**，联系 pingjie811@gmail.com。
